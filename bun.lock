@@ -1,0 +1,28 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "brain",
+    },
+    "cli": {
+      "name": "brain-cli",
+      "version": "0.0.0-phase0",
+      "bin": {
+        "brain": "./src/main.ts",
+      },
+      "dependencies": {
+        "brain-core": "workspace:*",
+      },
+    },
+    "core": {
+      "name": "brain-core",
+      "version": "0.0.0-phase0",
+    },
+  },
+  "packages": {
+    "brain-cli": ["brain-cli@workspace:cli"],
+
+    "brain-core": ["brain-core@workspace:core"],
+  }
+}

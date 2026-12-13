@@ -1,0 +1,10 @@
+{
+  "name": "brain",
+  "private": true,
+  "type": "module",
+  "workspaces": ["core", "cli"],
+  "scripts": {
+    "brain": "bun run cli/src/main.ts",
+    "test": "bun test"
+  }
+}
