@@ -112,7 +112,7 @@ describe("clusters", () => {
     const { storeCluster, getClustersForMemory } = await import("../plugin/dist/storage/memories.js");
     db.exec("DELETE FROM clusters");
     storeCluster(db, "project", ["mem_1", "mem_2", "mem_3"], 0.8);
-    storeCluster(db, "project", ["mem_4", "mem_5", "mem_6"], 0.6);
+    storeCluster(db, "project", ["mem_10", "mem_5", "mem_6"], 0.6);
 
     const clusters = getClustersForMemory(db, "mem_1");
     expect(clusters.length).toBe(1);
