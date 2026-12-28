@@ -8,6 +8,12 @@ plugin/dist/
 # Plugin storage (auto-generated SQLite vector database)
 data/
 
+# Workspace dependencies and local databases
+node_modules/
+*.db
+*.db-wal
+*.db-shm
+
 # OS files
 .DS_Store
 Thumbs.db

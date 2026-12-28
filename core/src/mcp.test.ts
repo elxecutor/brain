@@ -1,0 +1,141 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+
+const cli = join(import.meta.dir, "../../cli/src/main.ts");
+
+test.skipIf(!process.env.BRAIN_MODEL_CACHE)("MCP recalls paraphrases across restarts", () => {
+  const home = mkdtempSync("/tmp/opencode/brain-semantic-");
+  try {
+    run(home, "init");
+    run(home, "add", "My automobile needs new tires");
+    const request = JSON.stringify({
+      jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name: "memory_search", arguments: { query: "car wheels" } },
+    });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const child = Bun.spawnSync({
+        cmd: [process.execPath, cli, "mcp"],
+        env: { ...process.env, BRAIN_HOME: home, BRAIN_VECTORS: "on" },
+        stdin: Buffer.from(request + "\n"),
+      });
+      expect(JSON.parse(child.stdout.toString()).result.content[0].text).toContain("automobile");
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 60000);
+
+function run(home: string, ...args: string[]): string {
+  const result = Bun.spawnSync({
+    cmd: [process.execPath, cli, ...args],
+    env: { ...process.env, BRAIN_HOME: home, BRAIN_VECTORS: "off" },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+  return result.stdout.toString();
+}
+
+test("mcp speaks JSON-RPC and exposes memory tools", async () => {
+  const home = mkdtempSync("/tmp/opencode/brain-mcp-");
+  try {
+    run(home, "init");
+    run(home, "add", "User's name is Imran", "--kind", "fact");
+    run(home, "entity", "add", "Deborah Fashidah", "--type", "person", "--alias", "Deb");
+    run(home, "thread", "new", "PayProof", "--goal", "ship checkout", "--next", "finish footer");
+
+    const child = Bun.spawn({
+      cmd: [process.execPath, cli, "mcp"],
+      env: { ...process.env, BRAIN_HOME: home, BRAIN_VECTORS: "off" },
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    child.stdin.write(
+      `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })}\n` +
+        `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n` +
+        `${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })}\n` +
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: { name: "memory_search", arguments: { query: "Imran" } },
+        })}\n` +
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 4,
+          method: "tools/call",
+          params: { name: "memory_add", arguments: { claim: "User prefers dark mode" } },
+        })}\n` +
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 5,
+          method: "tools/call",
+          params: { name: "memory_entity", arguments: { ref: "Deb" } },
+        })}\n` +
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 6,
+          method: "tools/call",
+          params: { name: "memory_thread", arguments: {} },
+        })}\n` +
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 7,
+          method: "tools/call",
+          params: { name: "nope", arguments: {} },
+        })}\n` +
+        `${JSON.stringify({ jsonrpc: "2.0", id: 8, method: "resources/list" })}\n` +
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 9,
+          method: "resources/read",
+          params: { uri: "brain://briefing" },
+        })}\n` +
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: 10,
+          method: "resources/read",
+          params: { uri: "brain://missing" },
+        })}\n`,
+    );
+    child.stdin.end();
+    const output = await new Response(child.stdout).text();
+    await child.exited;
+    const messages = output
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, any>);
+    const byId = (id: number) => {
+      const message = messages.find(entry => entry.id === id);
+      if (!message) throw new Error(`Missing MCP response ${id}`);
+      return message;
+    };
+
+    expect(byId(1).result.serverInfo.name).toBe("brain");
+    expect(byId(2).result.tools.map((tool: { name: string }) => tool.name)).toEqual([
+      "memory_search",
+      "memory_context",
+      "memory_read",
+      "memory_thread",
+      "memory_entity",
+      "memory_add",
+    ]);
+    expect(byId(3).result.content[0].text).toContain("User's name is Imran");
+    expect(byId(4).result.content[0].text).toContain("created eng_");
+    expect(byId(5).result.content[0].text).toContain("Deborah Fashidah");
+    expect(byId(5).result.content[0].text).toContain("aliases");
+    expect(byId(6).result.content[0].text).toContain("PayProof");
+    expect(byId(6).result.content[0].text).toContain("finish footer");
+    expect(byId(7).result.isError).toBe(true);
+    expect(byId(8).result.resources[0].uri).toBe("brain://briefing");
+    expect(byId(9).result.contents[0].text).toContain("briefing");
+    expect(byId(10).error.code).toBe(-32602);
+
+    const search = run(home, "search", "dark mode", "--kind", "engram", "--json");
+    expect(search).toContain("User prefers dark mode");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
