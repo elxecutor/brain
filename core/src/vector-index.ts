@@ -18,7 +18,14 @@ const SIMILARITY_THRESHOLD = 0.35;
 const CHUNK_OVERSAMPLING = 4;
 const model = process.env.BRAIN_VECTOR_MODEL || "Xenova/all-MiniLM-L6-v2";
 const BATCH_SIZE = 8;
-type Snapshot = { revision: string; settings: string; lookup: Promise<Lookup> };
+const MAX_APPEND_PARTS = 16;
+const MAX_APPEND_CLAIMS = 32;
+type Snapshot = {
+  revision: string;
+  settings: string;
+  lookup: Promise<Lookup>;
+  claims?: { rows: Parent[]; parts: Promise<Lookup>[] };
+};
 const snapshots = new WeakMap<BrainDb, Map<SearchKind, Snapshot>>();
 type Encoder = {
   encode: Embed;
@@ -214,9 +221,21 @@ async function getIndex(db: BrainDb, kind: SearchKind, embed?: Embed, rebuild = 
   if (embed) return buildIndex(rows, {
     encode: embed, count: text => text.match(/\S+/g)?.length ?? 0, capacity: Infinity,
   }, true, false);
-  const lookup = (encoder ??= loadEncoder()).then(codec => buildIndex(rows, codec, false, rebuild));
+  // Keep the old lookup immutable for in-flight queries. Compact after a bounded
+  // number of appends, or immediately if any old parent changed or disappeared.
+  const previous = cached?.settings === settings ? cached.claims : undefined;
+  const append = previous && previous.parts.length <= MAX_APPEND_PARTS &&
+    rows.length > previous.rows.length && rows.length - previous.rows.length <= MAX_APPEND_CLAIMS &&
+    previous.rows.every((old, i) => old.id === rows[i].id && old.kind === rows[i].kind &&
+      old.at === rows[i].at && old.snippet === rows[i].snippet);
+  const added = append ? rows.slice(previous.rows.length) : rows;
+  const part = (encoder ??= loadEncoder()).then(codec => buildIndex(added, codec, false, rebuild));
+  const parts = append ? [...previous.parts, part] : [part];
+  const lookup = append ? Promise.all(parts).then((searches): Lookup =>
+    (target, depth, context) => searches.flatMap(search => search(target, depth, context))
+      .sort((a, b) => b.score - a.score).slice(0, depth)) : part;
   if (transactional) return lookup;
-  indexes.set(kind, { revision, settings, lookup });
+  indexes.set(kind, { revision, settings, lookup, claims: kind === "engram" ? { rows, parts } : undefined });
   snapshots.set(db, indexes);
   try {
     return await lookup;

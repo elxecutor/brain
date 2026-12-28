@@ -57,3 +57,45 @@ complete sets versus the 764 above, still two below the historical 771.
 These are single runs on tuning data; timing and approximate rankings can vary.
 The eight-item run preceded the transaction cache guard. Neither run measures
 answer quality or compares against GBrain hybrid.
+
+## MCP archive audit and local replay
+
+`python3 scripts/audit-mcp.py /path/to/MCP-benchmark.zip` checks the supplied
+ChatGPT archive (SHA-256 `2ac79606b21460f26779dbf62567cb2b78e13689a8aee662b4b8c9015da9d449`).
+It reads JSON without executing downloaded code. All 892 stored successful tool
+responses had the expected IDs. All 512 scored outputs matched their stored
+rows, independently reconstructed query order, expected IDs and top-five labels.
+
+| Archived mode | First / 128 | Top five / 128 | Median / p95 ms |
+| --- | ---: | ---: | ---: |
+| Brain `a91d87a` keyword | 72 | 104 | 0.36 / 0.70 |
+| GBrain `6573587` keyword | 64 | 64 | 24.16 / 119.05 |
+| Brain hybrid | 72 | 128 | 2.40 / 5.83 |
+| GBrain hybrid | 128 | 128 | 166.17 / 370.14 |
+
+These timings are recomputed from supplied samples. The archive lacks independent
+timestamps, original databases and server logs needed to verify execution,
+memory peaks or the reported stored-vector count. GBrain used an extra local
+embedding service. Its hybrid responses lack match metadata, though the adapter
+log records queries. The harness uses one sequential run per mode, repeats the
+first query, and checks only a few protocol behaviors. GBrain was not rerun here.
+
+### Brain replay
+
+Run `BRAIN_MODEL_CACHE=/path/to/cache taskset -c 0-3 python3 scripts/audit-mcp.py`
+from each checkout using the same script. Bun 1.4.5, local MiniLM, fresh homes,
+64 records and 128 queries; 30 paired searches around searchable inserts
+instead of the archive's ten. Sequential order: baseline, revised, revised, baseline.
+
+| Version | Hybrid first | Top five | Warm median ms | Median after insert ms |
+| --- | ---: | ---: | ---: | ---: |
+| `a91d87a` | 72 | 128 | 11.67, 12.02 | 48.09, 45.95 |
+| Revised | 128 | 128 | 11.88, 11.96 | 30.65, 28.91 |
+
+Equal lexical scores now share a rank when vectors are available. For claims-only
+appends, the index checks the old row prefix and searches up to 16 additional
+parts before rebuilding. Edits, removals and reordered rows force a rebuild.
+The prefix check remains linear; the optimization trades extra search work
+for cheaper inserts. The synthetic set was used to tune ranking. A separate
+LoCoMo run of the tie change retained 769 complete, 966 any and 583 first
+out of 1,533, with five changed rank lists versus the saved batch-eight run.

@@ -57,6 +57,21 @@ test("exact search retains the strongest parents and only contiguous matching pa
   }
 });
 
+test("semantic similarity breaks equal keyword scores regardless of insertion order", async () => {
+  const home = mkdtempSync("/tmp/opencode/brain-ties-");
+  const db = openBrain(home);
+  try {
+    for (const item of ["plants", "books", "tires"]) addEngram(db, { claim: `Depot stores ${item}` });
+    const embed = async (text: string) => new Float32Array(
+      text.includes("wheels") || text.includes("tires") ? [1, 0] : [0, 1]);
+    const hits = await hybridSearch(db, "Depot wheels", { kind: "engram", embed });
+    expect(hits[0].snippet).toBe("Depot stores tires");
+  } finally {
+    db.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test.skipIf(!process.env.BRAIN_MODEL_CACHE)("shared vector builds stay fresh across external writes", async () => {
   const home = mkdtempSync("/tmp/opencode/brain-freshness-");
   const previous = process.env.BRAIN_HOME;
@@ -70,6 +85,12 @@ test.skipIf(!process.env.BRAIN_MODEL_CACHE)("shared vector builds stay fresh acr
     const results = await Promise.all([search(), search()]);
     for (const hits of results) expect(hits[0]?.id).toBe(car.id);
     writer.run("UPDATE schema_meta SET value=value");
+    expect((await search())[0]?.id).toBe(car.id);
+    const exact = addEngram(writer, { claim: "car wheels" });
+    expect((await search())[0]?.id).toBe(exact.id);
+    setEngramStatus(writer, exact.id, "retracted");
+    addEngram(writer, { claim: "The orchard has apple trees" });
+    addEngram(writer, { claim: "The garden has yellow flowers" });
     expect((await search())[0]?.id).toBe(car.id);
     setEngramStatus(writer, car.id, "retracted");
     expect((await search()).some(hit => hit.id === car.id)).toBe(false);

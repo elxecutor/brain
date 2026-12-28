@@ -18,7 +18,7 @@ const USEFUL_BOOST = 0.25;
 const IRRELEVANT_PENALTY = -0.5;
 const COVERAGE_WEIGHT = 0.45;
 
-type Candidate = Omit<MemoryHit, "score">;
+type Candidate = Omit<MemoryHit, "score"> & { score?: number };
 
 interface SearchOptions {
   kind?: SearchKind;
@@ -75,8 +75,12 @@ function aliasMatches(db: BrainDb, name: string, depth: number): Candidate[] {
 function fuseRanks(lists: Candidate[][], vectors: MemoryHit[]): MemoryHit[] {
   const ranked = new Map<string, MemoryHit>();
   for (const list of lists) {
+    let rank = 1;
     list.forEach((hit, index) => {
-      const rank = index + 1;
+      // Equal lexical relevance should let semantic evidence decide the order.
+      if (!vectors.length || hit.score === undefined || hit.score !== list[index - 1]?.score) {
+        rank = index + 1;
+      }
       const contribution = vectors.length ? FIRST_RANK_SCORE / rank : 1 / (RRF_OFFSET + rank);
       const score = (ranked.get(hit.id)?.score ?? 0) + contribution;
       ranked.set(hit.id, { ...hit, score });
