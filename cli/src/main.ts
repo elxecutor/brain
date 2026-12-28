@@ -81,6 +81,7 @@ import {
   type ThreadRow,
 } from "brain-core";
 
+import { daemonHealth, daemonPost, socketPath } from "./daemon-client.js";
 import { runMcp } from "./mcp.js";
 
 const args = process.argv.slice(2);
@@ -231,30 +232,6 @@ function openRead() {
   return openBrain(brainHome(), { readonly: true });
 }
 
-function socketPath(): string {
-  return join(brainHome(), "braind.sock");
-}
-
-async function daemonFetch(path: string, init: RequestInit = {}): Promise<Response | null> {
-  try {
-    return await fetch(`http://localhost${path}`, { ...init, unix: socketPath() } as RequestInit & {
-      unix: string;
-    });
-  } catch {
-    return null;
-  }
-}
-
-async function daemonHealth(): Promise<Record<string, any> | null> {
-  const response = await daemonFetch("/v1/health");
-  if (!response || !response.ok) return null;
-  try {
-    return (await response.json()) as Record<string, any>;
-  } catch {
-    return null;
-  }
-}
-
 function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -354,17 +331,13 @@ async function cmdImport(ingest: boolean): Promise<void> {
   if (ingest && !dryRun) {
     const health = await daemonHealth();
     if (health) {
-      const response = await daemonFetch("/v1/ingest", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          sourcePath: source,
-          sourceKey,
-          includeLegacy,
-          attachments,
-          allowRoots: roots,
-          limit,
-        }),
+      const response = await daemonPost("/v1/ingest", {
+        sourcePath: source,
+        sourceKey,
+        includeLegacy,
+        attachments,
+        allowRoots: roots,
+        limit,
       });
       if (!response || !response.ok) {
         throw new Error(`daemon ingest failed: ${response ? await response.text() : "no response"}`);
@@ -697,11 +670,7 @@ async function cmdAdd(): Promise<void> {
     evidence: multi("evidence"),
   };
   if (await daemonHealth()) {
-    const response = await daemonFetch("/v1/engram", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
-    });
+    const response = await daemonPost("/v1/engram", payload);
     if (!response || !response.ok) {
       const detail = response ? await response.text() : "daemon is unreachable";
       throw new Error(`daemon refused add: ${detail}`);
@@ -1930,7 +1899,7 @@ async function cmdStop(): Promise<void> {
     console.log("braind is not running");
     return;
   }
-  const response = await daemonFetch("/v1/shutdown", { method: "POST" });
+  const response = await daemonPost("/v1/shutdown");
   if (!response || !response.ok) throw new Error("daemon refused shutdown");
   for (let attempt = 0; attempt < 100; attempt += 1) {
     await Bun.sleep(100);

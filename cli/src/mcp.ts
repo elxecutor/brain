@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { daemonPost, socketPath } from "./daemon-client.js";
 import {
   addEngram,
   brainHome,
@@ -137,20 +137,11 @@ function reader(): BrainDb {
   return readDb;
 }
 
-function socketPath(): string {
-  return join(brainHome(), "braind.sock");
-}
-
 async function callDaemon(body: unknown): Promise<Record<string, unknown> | null> {
   if (!existsSync(socketPath())) return null;
   try {
-    const response = await fetch("http://localhost/v1/engram", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-      unix: socketPath(),
-    } as RequestInit & { unix: string });
-    if (!response.ok) return null;
+    const response = await daemonPost("/v1/engram", body);
+    if (!response?.ok) return null;
     return (await response.json()) as Record<string, unknown>;
   } catch {
     return null;
