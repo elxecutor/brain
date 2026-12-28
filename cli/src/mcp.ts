@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { once } from "node:events";
 import { daemonPost, socketPath } from "./daemon-client.js";
 import {
   addEngram,
@@ -139,13 +140,13 @@ function reader(): BrainDb {
 
 async function callDaemon(body: unknown): Promise<Record<string, unknown> | null> {
   if (!existsSync(socketPath())) return null;
-  try {
-    const response = await daemonPost("/v1/engram", body);
-    if (!response?.ok) return null;
-    return (await response.json()) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
+  const response = await daemonPost("/v1/engram", body);
+  // A rejected or ambiguous write must never be retried by a second writer.
+  if (!response) return null;
+  if (!response.ok) throw new Error(`Daemon refused add (HTTP ${response.status})`);
+  const result = await response.json() as Record<string, unknown>;
+  if (result?.ok !== true || typeof result.id !== "string") throw new Error("Invalid daemon write response");
+  return result;
 }
 
 function text(value: unknown): { type: "text"; text: string } {
@@ -176,9 +177,8 @@ async function search(args: Record<string, unknown>): Promise<string> {
 function context(args: Record<string, unknown>): string {
   const db = reader();
   const thread = typeof args.thread === "string" ? args.thread : undefined;
-  if (thread && !findThread(db, thread)) throw new Error(`unknown thread: ${thread}`);
   const limit = typeof args.limit === "number" ? Math.max(1, Math.min(50, args.limit)) : 5;
-  const brief = buildBriefing(db, { threadRef: thread, limit });
+  const brief = db.transaction(() => buildBriefing(db, { threadRef: thread, limit }))();
   const lines: string[] = [];
   lines.push(`briefing ${formatWhen(brief.generatedAt)}`);
   if (brief.focus) lines.push(`focus   ${brief.focus.slug}  ${brief.focus.title}`);
@@ -297,7 +297,7 @@ async function add(args: Record<string, unknown>): Promise<string> {
     evidence: Array.isArray(args.evidence) ? args.evidence.filter((value) => typeof value === "string") : [],
   };
   const viaDaemon = await callDaemon(payload);
-  if (viaDaemon && viaDaemon.ok) {
+  if (viaDaemon) {
     return `${viaDaemon.created ? "created" : "exists"} ${viaDaemon.id} (daemon)`;
   }
   const home = brainHome();
@@ -349,16 +349,22 @@ export async function handle(line: string, send: (value: unknown) => void = valu
   try {
     request = JSON.parse(line) as RpcRequest;
   } catch {
+    send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
     return;
   }
+  if (request?.jsonrpc !== "2.0" || typeof request.method !== "string" ||
+      (request.id != null && typeof request.id !== "string" && typeof request.id !== "number")) {
+    send({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
+    return;
+  }
+  // Only notifications may omit an ID. They must never invoke a tool.
+  if (request.id == null) return;
   if (request.method === "notifications/initialized" || request.method === "notifications/cancelled") return;
-  const id = request.id ?? null;
+  const id = request.id;
   const reply = (result: unknown): void => {
-    if (request.id === undefined || request.id === null) return;
     send({ jsonrpc: "2.0", id, result });
   };
   const error = (code: number, message: string): void => {
-    if (request.id === undefined || request.id === null) return;
     send({ jsonrpc: "2.0", id, error: { code, message } });
   };
 
@@ -398,6 +404,11 @@ export async function handle(line: string, send: (value: unknown) => void = valu
       case "tools/call": {
         const params = request.params ?? {};
         const name = typeof params.name === "string" ? params.name : "";
+        if (!name || (params.arguments !== undefined &&
+            (!params.arguments || typeof params.arguments !== "object" || Array.isArray(params.arguments)))) {
+          error(-32602, "Expected a tool name and an arguments object");
+          return;
+        }
         const args = (params.arguments as Record<string, unknown> | undefined) ?? {};
         try {
           const output = await callTool(name, args);
@@ -419,19 +430,32 @@ export async function handle(line: string, send: (value: unknown) => void = valu
 }
 
 export async function runMcp(): Promise<void> {
+  async function dispatch(line: string) {
+    let drain: Promise<unknown> | undefined;
+    await handle(line, value => {
+      if (!process.stdout.write(`${JSON.stringify(value)}\n`)) {
+        drain = once(process.stdout, "drain", { signal: AbortSignal.timeout(30_000) });
+      }
+    });
+    if (drain) await drain;
+  }
   const decoder = new TextDecoder();
   let buffer = "";
-  for await (const chunk of Bun.stdin.stream()) {
-    buffer += decoder.decode(chunk, { stream: true });
-    let index = buffer.indexOf("\n");
-    while (index >= 0) {
-      const line = buffer.slice(0, index).trim();
-      buffer = buffer.slice(index + 1);
-      if (line) await handle(line);
-      index = buffer.indexOf("\n");
+  try {
+    for await (const chunk of Bun.stdin.stream()) {
+      buffer += decoder.decode(chunk, { stream: true });
+      let index = buffer.indexOf("\n");
+      while (index >= 0) {
+        const line = buffer.slice(0, index).trim();
+        buffer = buffer.slice(index + 1);
+        if (line) await dispatch(line);
+        index = buffer.indexOf("\n");
+      }
     }
+    const tail = (buffer + decoder.decode()).trim();
+    if (tail) await dispatch(tail);
+  } finally {
+    readDb?.close();
+    readDb = null;
   }
-  const tail = buffer.trim();
-  if (tail) await handle(tail);
-  readDb?.close();
 }

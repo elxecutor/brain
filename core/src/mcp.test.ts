@@ -4,6 +4,27 @@ import { join } from "node:path";
 
 const cli = join(import.meta.dir, "../../cli/src/main.ts");
 
+test("MCP rejects malformed frames, ignores notification writes and keeps serving", async () => {
+  const home = mkdtempSync("/tmp/opencode/brain-mcp-frames-");
+  try {
+    const notification = { jsonrpc: "2.0", method: "tools/call",
+      params: { name: "memory_add", arguments: { claim: "must never be saved" } } };
+    const child = Bun.spawnSync({
+      cmd: [process.execPath, cli, "mcp"],
+      env: { ...process.env, BRAIN_HOME: home },
+      stdin: Buffer.from(["{", "null", JSON.stringify(notification),
+        JSON.stringify({ ...notification, id: 0, params: { name: "memory_add", arguments: [] } }),
+        JSON.stringify({ jsonrpc: "2.0", id: "alive", method: "ping" })].join("\n")),
+    });
+    expect(child.exitCode).toBe(0);
+    const replies = child.stdout.toString().trim().split("\n").map(line => JSON.parse(line));
+    expect(replies.map(r => r.error?.code ?? r.id)).toEqual([-32700, -32600, -32602, "alive"]);
+    expect(await Bun.file(join(home, "index.db")).exists()).toBe(false);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test.skipIf(!process.env.BRAIN_MODEL_CACHE)("MCP recalls paraphrases across restarts", () => {
   const home = mkdtempSync("/tmp/opencode/brain-semantic-");
   try {

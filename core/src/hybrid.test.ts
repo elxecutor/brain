@@ -5,6 +5,55 @@ import { join } from "node:path";
 import { openBrain } from "./db.js";
 import { hybridSearch } from "./hybrid.js";
 import { addEngram, setEngramStatus } from "./memory.js";
+import { vectorCandidates } from "./vector-index.js";
+
+test.skipIf(!process.env.BRAIN_MODEL_CACHE)("shared vector builds stay fresh across external writes", async () => {
+  const home = mkdtempSync("/tmp/opencode/brain-freshness-");
+  const previous = process.env.BRAIN_HOME;
+  process.env.BRAIN_HOME = home;
+  const writer = openBrain(home);
+  const reader = openBrain(home, { readonly: true });
+  try {
+    const car = addEngram(writer, { claim: "My automobile needs new tires" });
+    addEngram(writer, { claim: "The garden has green plants" });
+    const search = () => vectorCandidates(reader, "car wheels", "engram", 3);
+    const results = await Promise.all([search(), search()]);
+    for (const hits of results) expect(hits[0]?.id).toBe(car.id);
+    writer.run("UPDATE schema_meta SET value=value");
+    expect((await search())[0]?.id).toBe(car.id);
+    setEngramStatus(writer, car.id, "retracted");
+    expect((await search()).some(hit => hit.id === car.id)).toBe(false);
+    const next = addEngram(writer, { claim: "The automobile requires replacement tires" });
+    expect((await search())[0]?.id).toBe(next.id);
+  } finally {
+    reader.close();
+    writer.close();
+    if (previous === undefined) delete process.env.BRAIN_HOME;
+    else process.env.BRAIN_HOME = previous;
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 60000);
+
+test("identical passages share an embedding while distinct parents keep stable ranks", async () => {
+  const home = mkdtempSync("/tmp/opencode/brain-repeated-");
+  const db = openBrain(home);
+  try {
+    const ids = Array.from({ length: 12 }, (_, i) =>
+      addEngram(db, { claim: `common paragraph\n\nunique ${i}` }).id);
+    let commonCalls = 0;
+    const embed = async (text: string) => {
+      if (text.trim() === "common paragraph") commonCalls++;
+      return new Float32Array([1, 0]);
+    };
+    const hits = await vectorCandidates(db, "query", "engram", 2, embed);
+    expect(commonCalls).toBe(1);
+    expect(hits.map(hit => hit.id)).toEqual(ids.slice(0, 2));
+    expect(hits[0].snippet).toBe("common paragraph\n\nunique 0");
+  } finally {
+    db.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 
 test("semantic neighbors supplement a precise text match without displacing it", async () => {
   const home = mkdtempSync("/tmp/opencode/brain-precision-");

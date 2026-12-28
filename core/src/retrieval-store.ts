@@ -80,7 +80,16 @@ export async function recordFeedback(id: string, useful: boolean) {
 }
 
 export async function loadFeedback(): Promise<Feedback> {
-  if (!process.env.BRAIN_POSTGRES_URL && !existsSync(join(brainHome(), "feedback.db"))) return new Map();
+  if (!process.env.BRAIN_POSTGRES_URL) {
+    const path = join(brainHome(), "feedback.db");
+    if (!existsSync(path)) return new Map();
+    const db = new Database(path, { readonly: true });
+    try {
+      return feedback(db.query("SELECT * FROM feedback ORDER BY at DESC LIMIT 256").all());
+    } finally {
+      db.close();
+    }
+  }
   const store = await retrievalStore();
   try {
     return await store.votes();

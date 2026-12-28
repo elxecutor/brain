@@ -19,7 +19,11 @@ async function daemonFetch(path: string, init: RequestInit = {}): Promise<Respon
     return await fetch(`http://localhost${path}`, { ...init, unix: socketPath() } as RequestInit & {
       unix: string;
     });
-  } catch {
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (path === "/v1/engram" && code !== "ENOENT" && code !== "ECONNREFUSED") {
+      throw new Error("Daemon write unconfirmed; check brain status before retrying", { cause: error });
+    }
     return null;
   }
 }

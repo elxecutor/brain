@@ -50,7 +50,8 @@ export function traverse(db: BrainDb, root: string, depth = 2, limit = 30) {
 
 export function resolveHits(db: BrainDb, hits: MemoryHit[], history: boolean): MemoryHit[] {
   const result = new Map<string, MemoryHit>();
-  const claim = db.query("SELECT * FROM engram WHERE id=?");
+  const claim = db.query(`SELECT id, status, superseded_by, claim, created_at, confidence, kind,
+    valid_from, valid_to FROM engram WHERE id=?`);
   const evidence = db.query("SELECT DISTINCT trace_id FROM engram_evidence WHERE engram_id=? LIMIT 5");
   const sources = db.query(`SELECT e.id, e.status FROM engram_evidence v
     JOIN engram e ON e.id=v.engram_id WHERE v.trace_id=?`);

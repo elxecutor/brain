@@ -161,7 +161,6 @@ export function buildBriefing(db: BrainDb, options: BriefingOptions = {}): Brief
         .prepare("SELECT * FROM engram WHERE status = 'active' ORDER BY created_at DESC LIMIT ?")
         .all(limit * 4) as EngramRow[];
 
-  const counts = evidenceCounts(db, engramRows.map((row) => row.id));
   const decisionEngrams = new Set(decisions.map((decision) => decision.engram_id));
   const coreClaims = new Set(
     (db.prepare("SELECT content FROM core_entry WHERE status = 'active'").all() as Array<{ content: string }>).map(
@@ -178,8 +177,7 @@ export function buildBriefing(db: BrainDb, options: BriefingOptions = {}): Brief
       (row) => !decisionEngrams.has(row.id) && !coreClaims.has(normalizeClaim(row.claim)) && !coreEvidence.has(row.id),
     )
     .slice(0, limit);
-  const threadToDependency = new Map<string, string | null>();
-  for (const [id, via] of dependencyOf.entries()) threadToDependency.set(id, via);
+  const counts = evidenceCounts(db, visibleEngrams.map((row) => row.id));
 
   const questions = db
     .prepare("SELECT id, question, type, priority FROM question WHERE status = 'open' ORDER BY priority, asked_at LIMIT ?")
@@ -215,7 +213,7 @@ export function buildBriefing(db: BrainDb, options: BriefingOptions = {}): Brief
       kind: engram.kind,
       threadSlug: threadSlug(db, engram.thread_id),
       evidence: counts.get(engram.id) ?? 0,
-      dependencyOf: engram.thread_id ? threadToDependency.get(engram.thread_id) ?? null : null,
+      dependencyOf: engram.thread_id ? dependencyOf.get(engram.thread_id) ?? null : null,
     })),
     core: listCoreEntries(db, { status: "active" }).map((entry) => ({
       section: String(entry.section),

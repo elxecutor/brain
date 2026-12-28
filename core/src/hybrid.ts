@@ -106,9 +106,11 @@ export async function hybridSearch(db: BrainDb, query: string, options: SearchOp
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("invalid search limit");
   if (!query.trim()) return [];
   const depth = limit * CANDIDATE_MULTIPLIER;
-  const lists = textCandidates(db, query, kind, depth);
+  const lists = db.transaction(() => textCandidates(db, query, kind, depth))();
   const vectors = await vectorCandidates(db, query, kind, depth, embed);
-  const resolved = resolveHits(db, fuseRanks(lists, vectors), kind === "trace");
+  // Resolve statuses and citations in one snapshot without holding a lock during inference.
+  const ranked = fuseRanks(lists, vectors);
+  const resolved = db.transaction(() => resolveHits(db, ranked, kind === "trace"))();
   const ordered = embed ? resolved : await rerank(query, resolved);
   const feedback = options.feedback ?? (embed ? undefined : await loadFeedback().catch(() => undefined));
   return applyFeedback(ordered, feedback).slice(0, limit);
