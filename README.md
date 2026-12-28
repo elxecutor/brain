@@ -134,13 +134,36 @@ Brain uses an in-memory USearch HNSW index with exact cosine fallback. MCP reuse
 the database changes. Cold indexing and rebuilding after writes can take time.
 
 Semantic coverage includes active claims and all captured history by default. Brain
-indexes overlapping 800-character windows and returns each record once. Precompute
+uses the embedding model's tokenizer to index overlapping passages and returns each
+record once. Precompute
 embeddings with `bun run brain index-vectors` before serving a large archive. The HNSW
 graph is built in memory, so the whole index must fit in RAM. Set `BRAIN_TRACE_WINDOW=0`
 for claims only or a positive integer for the latest N traces. Full-text search still
 covers the archive.
 `BRAIN_RERANK=on` downloads a second local model (`Xenova/ms-marco-MiniLM-L-6-v2`)
 to rescore up to 12 candidates. It cannot recover a candidate filtered out before ranking.
+
+### Passage indexing
+
+Brain splits text at paragraphs, Markdown headings, rules, top-level list items
+and fenced code. Oversized code blocks use comment boundaries when dense enough;
+other long blocks use sliding windows. Matched neighboring passages are merged
+from the source text so overlap appears once. Use `memory_read` for the full record.
+
+| Environment variable | Default | Meaning |
+| --- | ---: | --- |
+| `BRAIN_CHUNK_TOKENS` | 200 | Target token count before model special tokens |
+| `BRAIN_CHUNK_OVERLAP_TOKENS` | 50 | Tail carried forward when space permits; must be smaller than the target |
+| `BRAIN_CHUNK_SNAP_TO_BOUNDARY` | true | Prefer structural and whitespace boundaries |
+| `BRAIN_CHUNK_SNAP_MAX_DRIFT` | 10 | Extra tokens allowed when snapping, within the model window |
+| `BRAIN_CHUNK_CONTEXT` | 0 | Extra neighboring passages on each side of a vector hit |
+
+`chunks.db` stores derived offsets, parent IDs, passage order, model and token counts
+locally. The original claims and traces stay intact. Existing complete v0.0.1
+vector caches retain their old windows until you run `bun scripts/re-chunk.mjs`
+(equivalent to `bun run brain index-vectors`). Run this after changing the model
+or splitting settings, then restart MCP clients. The rebuild honors `BRAIN_TRACE_WINDOW`
+and reuses matching cached embeddings. Stale settings trigger keyword fallback.
 
 ### Migrate the legacy plugin
 

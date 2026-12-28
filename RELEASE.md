@@ -1,30 +1,24 @@
-# Brain v0.0.1
+# v0.0.2
 
-Brain gives agents local memory through MCP and a Bun CLI. Search claims and conversation history, inspect the evidence behind each claim, and review corrections in a Git-backed Markdown vault.
+Long memories are now indexed as overlapping passages using the local embedding model's tokenizer. Search can return the relevant passage near the end of a record and still cite the original evidence.
 
-## Highlights
+- Respect paragraphs, headings, rules, lists and fenced code when splitting text.
+- Merge consecutive vector hits without repeating shared text. Set `BRAIN_CHUNK_CONTEXT=1` for a neighboring passage on either side.
+- Keep derived passage metadata in `chunks.db`. Original traces and vault files stay unchanged.
 
-- Hybrid retrieval combines SQLite full-text search, local embeddings and indexed entity aliases.
-- Eight MCP tools cover search, context, reading, threads, entities, writes, feedback and graph traversal.
-- OpenCode import, incremental ingestion and daemon spool replay support ongoing capture.
-- Explicit corrections preserve earlier claims for historical review.
+## Upgrade from v0.0.1
 
-## Install from source
-
-Install Git and Bun (tested with 1.4.5), then run:
+From the repository root with Bun installed, use the same `BRAIN_HOME` and model settings as your clients:
 
 ```sh
-git clone --branch v0.0.1 --depth 1 https://github.com/elxecutor/brain.git
-cd brain
+git fetch --tags
+git switch --detach v0.0.2
 bun install --frozen-lockfile
-bun run brain init
-bun run brain mcp-config
+bun scripts/re-chunk.mjs
 ```
 
-The last command previews the OpenCode configuration. First use of vector search downloads a model. Set `BRAIN_VECTORS=off` for keyword-only search.
+Restart MCP clients after rebuilding. Existing cached windows remain usable until migration. First-time indexing may download the embedding model and take time on large archives.
 
-## Upgrading
+This change applies to the current CLI and MCP server. Import legacy plugin shards before rebuilding.
 
-Stop any running `braind` and back up your Brain home before switching versions. Writable opens back up older SQLite databases before migrating to schema v7. The legacy plugin has a separate migration path; preview each shard with `bun run brain import plugin --db PATH --dry-run`.
-
-[Setup and privacy guidance](https://github.com/elxecutor/brain/blob/v0.0.1/README.md) · [Retrieval measurements and limitations](https://github.com/elxecutor/brain/blob/v0.0.1/docs/benchmarks/retrieval-update.md)
+[Passage settings](https://github.com/elxecutor/brain/blob/v0.0.2/README.md#passage-indexing) · [Changes since v0.0.1](https://github.com/elxecutor/brain/compare/v0.0.1...v0.0.2)

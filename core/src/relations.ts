@@ -85,7 +85,7 @@ export function resolveHits(db: BrainDb, hits: MemoryHit[], history: boolean): M
       const score = hit.score * (0.9 + 0.1 * Math.max(0, Math.min(1, row.confidence)));
       if ((result.get(id)?.score ?? -1) < score) {
         result.set(id, {
-          id, type: "engram", kind: row.kind, snippet: row.claim, at: row.created_at, score,
+          id, type: "engram", kind: row.kind, snippet: id === hit.id ? hit.snippet : row.claim, at: row.created_at, score,
           evidence: (evidence.all(id) as {trace_id: string}[]).map(e => e.trace_id),
           ...(id === hit.id ? {} : { via: hit.id }),
         });
