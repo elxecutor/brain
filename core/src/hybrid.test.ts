@@ -6,6 +6,27 @@ import { openBrain } from "./db.js";
 import { hybridSearch } from "./hybrid.js";
 import { addEngram, setEngramStatus } from "./memory.js";
 
+test("rank fusion counts one hit per record per list before applying feedback", async () => {
+  const home = mkdtempSync("/tmp/opencode/brain-ranking-");
+  const db = openBrain(home);
+  try {
+    const { id } = addEngram(db, { claim: `maple ${"x".repeat(1500)}` });
+    const embed = async () => new Float32Array([1, 0]);
+    const options = { kind: "engram" as const, embed };
+    const hits = await hybridSearch(db, "maple", options);
+    expect(hits.map(hit => hit.id)).toEqual([id]);
+    expect(hits[0].score).toBeCloseTo(2 / 61, 10);
+    const feedback = new Map([[id, { useful: false, at: Date.now() - 86400000 }]]);
+    const adjusted = await hybridSearch(db, "maple", { ...options, feedback });
+    expect(adjusted[0].score).toBeCloseTo(hits[0].score * 0.75, 6);
+    expect(await hybridSearch(db, "  ", options)).toEqual([]);
+    await expect(hybridSearch(db, "maple", { ...options, limit: 0 })).rejects.toThrow("invalid search limit");
+  } finally {
+    db.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("semantic recall, lexical fallback, global cap and retractions", async () => {
   const home = mkdtempSync("/tmp/opencode/brain-vector-");
   const db = openBrain(home);
