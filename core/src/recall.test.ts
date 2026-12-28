@@ -41,6 +41,8 @@ test("aliases match active subject and object references exactly once", async ()
     setEngramStatus(db, stale.id, "retracted");
     const hits = await hybridSearch(db, "ÉQUIPE   VERTE", { kind: "engram", embed });
     expect(hits.map(hit => hit.id).sort()).toEqual([object.id, both.id].sort());
+    const linked = traverse(db, entity.id, 1).filter(edge => edge.relation === "about");
+    expect(linked.map(edge => edge.id).sort()).toEqual([object.id, both.id].sort());
   } finally {
     db.close();
     rmSync(home, { recursive: true, force: true });

@@ -196,7 +196,7 @@ export function searchTraces(
   partial = false,
 ): Array<{ id: string; kind: string; started_at: number; snippet: string; score: number }> {
   return db
-    .prepare(
+    .query(
       `SELECT t.id, t.kind, t.started_at, bm25(trace_fts) AS score,
               CASE WHEN ${SNIPPET.replace("%d", "0")} LIKE '%[%'
                    THEN ${SNIPPET.replace("%d", "0")}

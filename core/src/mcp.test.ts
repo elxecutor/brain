@@ -14,11 +14,16 @@ test("MCP rejects malformed frames, ignores notification writes and keeps servin
       env: { ...process.env, BRAIN_HOME: home },
       stdin: Buffer.from(["{", "null", JSON.stringify(notification),
         JSON.stringify({ ...notification, id: 0, params: { name: "memory_add", arguments: [] } }),
+        ...[{ evidence: [123] }, { confidence: 2 }, { threadId: false }].map((invalid, i) =>
+          JSON.stringify({ ...notification, id: i + 1, params: {
+            name: "memory_add", arguments: { claim: "must never be saved", ...invalid },
+          } })),
         JSON.stringify({ jsonrpc: "2.0", id: "alive", method: "ping" })].join("\n")),
     });
     expect(child.exitCode).toBe(0);
     const replies = child.stdout.toString().trim().split("\n").map(line => JSON.parse(line));
-    expect(replies.map(r => r.error?.code ?? r.id)).toEqual([-32700, -32600, -32602, "alive"]);
+    expect(replies.map(r => r.error?.code ?? r.id)).toEqual([-32700, -32600, -32602, 1, 2, 3, "alive"]);
+    for (const reply of replies.slice(3, 6)) expect(reply.result.isError).toBe(true);
     expect(await Bun.file(join(home, "index.db")).exists()).toBe(false);
   } finally {
     rmSync(home, { recursive: true, force: true });

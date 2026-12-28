@@ -80,6 +80,7 @@ function evidenceCounts(db: BrainDb, ids: string[]): Map<string, number> {
 
 export function buildBriefing(db: BrainDb, options: BriefingOptions = {}): Briefing {
   const limit = options.limit ?? 5;
+  const now = Date.now();
   const lastTrace = db
     .prepare("SELECT MAX(started_at) AS at FROM trace WHERE kind = 'conversation'")
     .get() as { at: number | null };
@@ -146,20 +147,13 @@ export function buildBriefing(db: BrainDb, options: BriefingOptions = {}): Brief
       ) as DecisionRow[]
     : listDecisions(db, { status: "active", limit: 50 });
 
-  const engramRows: EngramRow[] = focusThread
-    ? (threadIds.length > 0
-        ? db
-            .prepare(
-              `SELECT * FROM engram WHERE status = 'active' AND thread_id IN (${threadIds
-                .map(() => "?")
-                .join(",")}) ORDER BY created_at DESC`,
-            )
-            .all(...threadIds)
-        : []
-      ) as EngramRow[]
-    : db
-        .prepare("SELECT * FROM engram WHERE status = 'active' ORDER BY created_at DESC LIMIT ?")
-        .all(limit * 4) as EngramRow[];
+  const scope = focusThread ? `AND thread_id IN (${threadIds.map(() => "?").join(",")})` : "";
+  const engramRows = db.query(`SELECT id, claim, kind, thread_id FROM engram
+    WHERE status = 'active' AND (valid_from IS NULL OR valid_from <= ?)
+      AND (valid_to IS NULL OR valid_to > ?) ${scope}
+    ORDER BY created_at DESC LIMIT ?`)
+    .all(now, now, ...(focusThread ? threadIds : []), focusThread ? -1 : limit * 4) as
+    Pick<EngramRow, "id" | "claim" | "kind" | "thread_id">[];
 
   const decisionEngrams = new Set(decisions.map((decision) => decision.engram_id));
   const coreClaims = new Set(
@@ -190,7 +184,7 @@ export function buildBriefing(db: BrainDb, options: BriefingOptions = {}): Brief
     .all(limit) as Array<{ id: string; started_at: number; user_text: string }>;
 
   return {
-    generatedAt: Date.now(),
+    generatedAt: now,
     focus: focusThread ? { id: focusThread.id, slug: focusThread.slug, title: focusThread.title } : null,
     freshness: {
       lastTraceAt: lastTrace.at,

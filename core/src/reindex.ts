@@ -440,11 +440,11 @@ export function reindexFromVault(
       if (vaultIds.has(row.id)) continue;
       const refs = db
         .prepare(
-          `SELECT (
-             (SELECT COUNT(*) FROM entity_mention WHERE entity_id = ?) +
-             (SELECT COUNT(*) FROM engram WHERE subject_id = ? OR object_id = ?) +
-             (SELECT COUNT(*) FROM entity_link WHERE left_id = ? OR right_id = ?)
-           ) AS n`,
+          `SELECT EXISTS(SELECT 1 FROM entity_mention WHERE entity_id = ?)
+             OR EXISTS(SELECT 1 FROM engram WHERE subject_id = ?)
+             OR EXISTS(SELECT 1 FROM engram WHERE object_id = ?)
+             OR EXISTS(SELECT 1 FROM entity_link WHERE left_id = ?)
+             OR EXISTS(SELECT 1 FROM entity_link WHERE right_id = ?) AS n`,
         )
         .get(row.id, row.id, row.id, row.id, row.id) as { n: number };
       if (refs.n > 0) continue;

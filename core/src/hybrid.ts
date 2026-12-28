@@ -42,18 +42,20 @@ function keywordMatches(db: BrainDb, query: string, kind: SearchKind, limit: num
 }
 
 function textCandidates(db: BrainDb, query: string, kind: SearchKind, depth: number): Candidate[][] {
-  if (!["all", "trace", "engram"].includes(kind)) throw new Error("invalid search kind");
   const matches = keywordMatches(db, query, kind, depth);
   if (kind === "trace") return [matches];
 
   const superseded = db.query(`SELECT 'engram' AS type, e.id, e.kind, e.claim AS snippet, e.created_at AS at
       FROM engram_fts JOIN engram e ON e.rowid=engram_fts.rowid
       WHERE engram_fts MATCH ? AND e.superseded_by IS NOT NULL
-      ORDER BY rank LIMIT ?`).all(ftsMatchExpression(query), depth) as Candidate[];
+      ORDER BY bm25(engram_fts), e.rowid LIMIT ?`).all(ftsMatchExpression(query), depth) as Candidate[];
   return [matches, superseded, aliasMatches(db, normalizeEntity(query), depth)];
 }
 
 function aliasMatches(db: BrainDb, name: string, depth: number): Candidate[] {
+  // Avoid materializing the linked-record union for ordinary free-text queries.
+  if (!db.query(`SELECT 1 FROM entity WHERE status='active' AND normalized=?
+    UNION ALL SELECT 1 FROM entity_alias WHERE normalized=? LIMIT 1`).get(name, name)) return [];
   return db.query(`WITH names AS MATERIALIZED (
       SELECT id FROM entity WHERE status='active' AND normalized=?
       UNION SELECT a.entity_id FROM entity_alias a JOIN entity n ON n.id=a.entity_id
@@ -103,14 +105,16 @@ function applyFeedback(hits: MemoryHit[], feedback?: Feedback): MemoryHit[] {
 
 export async function hybridSearch(db: BrainDb, query: string, options: SearchOptions = {}): Promise<MemoryHit[]> {
   const { kind = "all", limit = 10, embed } = options;
+  if (!["all", "trace", "engram"].includes(kind)) throw new Error("invalid search kind");
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("invalid search limit");
   if (!query.trim()) return [];
   const depth = limit * CANDIDATE_MULTIPLIER;
-  const lists = db.transaction(() => textCandidates(db, query, kind, depth))();
+  // Finish inference before opening the read snapshot so text, status and evidence agree.
   const vectors = await vectorCandidates(db, query, kind, depth, embed);
-  // Resolve statuses and citations in one snapshot without holding a lock during inference.
-  const ranked = fuseRanks(lists, vectors);
-  const resolved = db.transaction(() => resolveHits(db, ranked, kind === "trace"))();
+  const resolved = db.transaction(() => {
+    const lists = textCandidates(db, query, kind, depth);
+    return resolveHits(db, fuseRanks(lists, vectors), kind === "trace");
+  })();
   const ordered = embed ? resolved : await rerank(query, resolved);
   const feedback = options.feedback ?? (embed ? undefined : await loadFeedback().catch(() => undefined));
   return applyFeedback(ordered, feedback).slice(0, limit);

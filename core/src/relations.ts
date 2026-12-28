@@ -14,7 +14,10 @@ export function neighbors(db: BrainDb, id: string, limit = 20): Edge[] {
     UNION ALL SELECT 'supports', engram_id FROM engram_evidence WHERE trace_id=$id
     UNION ALL SELECT 'subject', subject_id FROM engram WHERE id=$id AND subject_id IS NOT NULL
     UNION ALL SELECT 'object', object_id FROM engram WHERE id=$id AND object_id IS NOT NULL
-    UNION ALL SELECT 'about', id FROM engram WHERE (subject_id=$id OR object_id=$id) AND status='active'
+    UNION ALL SELECT 'about', id FROM engram WHERE rowid IN (
+      SELECT rowid FROM engram WHERE subject_id=$id AND status='active'
+      UNION SELECT rowid FROM engram WHERE object_id=$id AND status='active'
+    )
     UNION ALL SELECT 'thread', thread_id FROM engram WHERE id=$id AND thread_id IS NOT NULL
     UNION ALL SELECT 'contains', id FROM engram WHERE thread_id=$id AND status='active'
     UNION ALL SELECT relation, target_id FROM thread_link WHERE thread_id=$id
@@ -58,7 +61,7 @@ export function resolveHits(db: BrainDb, hits: MemoryHit[], history: boolean): M
   for (const hit of hits) {
     let id = hit.id;
     if (hit.type === "trace") {
-      const links = sources.all(id) as {id: string; status: string}[];
+      const links = history ? [] : sources.all(id) as {id: string; status: string}[];
       if (history || !links.length) {
         result.set(id, { ...hit, evidence: [id] });
         continue;

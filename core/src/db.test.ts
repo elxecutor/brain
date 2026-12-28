@@ -7,7 +7,33 @@ import { migrations, SCHEMA_VERSION } from "./schema.js";
 import { searchTraces, stats, upsertTrace } from "./trace.js";
 import { importOpencode } from "./import/opencode.js";
 
-test("v7 indexes object references after backing up the v6 database", () => {
+test("v8 backs up v7 and indexes reverse edges without migrating read-only clients", () => {
+  const home = mkdtempSync("/tmp/opencode/brain-v8-");
+  try {
+    const original = new Database(join(home, "index.db"));
+    for (const migration of migrations.slice(0, 7)) migration.up(original);
+    original.exec("PRAGMA user_version = 7");
+    original.close();
+    const reader = openBrain(home, { readonly: true });
+    expect(reader.query("PRAGMA user_version").get()).toEqual({ user_version: 7 });
+    reader.close();
+    const db = openBrain(home);
+    try {
+      for (const [table, column] of [["engram", "object_id"], ["engram", "superseded_by"], ["thread_link", "target_id"],
+        ["core_link", "target"], ["entity_link", "right_id"]]) {
+        const plan = db.query(`EXPLAIN QUERY PLAN SELECT * FROM ${table} WHERE ${column}=?`).get("x");
+        expect((plan as { detail: string }).detail).toContain("SEARCH");
+      }
+    } finally {
+      db.close();
+    }
+    expect(readdirSync(home).some(name => /^index\.db\.v7-\d+\.bak$/.test(name))).toBe(true);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("upgrading v6 backs up the database and indexes object references", () => {
   const home = mkdtempSync("/tmp/opencode/brain-v7-");
   try {
     const original = new Database(join(home, "index.db"));
@@ -15,8 +41,8 @@ test("v7 indexes object references after backing up the v6 database", () => {
     original.exec("PRAGMA user_version = 6");
     original.close();
     const db = openBrain(home);
-    expect(db.query("SELECT name FROM sqlite_master WHERE name='engram_active_object'").get())
-      .toEqual({ name: "engram_active_object" });
+    expect(db.query("SELECT name FROM sqlite_master WHERE name='engram_object'").get())
+      .toEqual({ name: "engram_object" });
     db.close();
     expect(readdirSync(home).some(name => /^index\.db\.v6-\d+\.bak$/.test(name))).toBe(true);
   } finally {

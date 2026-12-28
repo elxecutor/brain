@@ -232,6 +232,11 @@ test("briefing follows dependency links and separates decisions from engrams", (
     expect(all.engrams.map((engram) => engram.id)).toEqual([baseEngram.id]);
     expect(all.decisions.map((entry) => entry.id)).toEqual([decision.decision.id]);
 
+    ctx.db.run("UPDATE engram SET valid_to=1 WHERE id=?", [baseEngram.id]);
+    expect(buildBriefing(ctx.db, { threadRef: focus.slug }).engrams).toEqual([]);
+    ctx.db.run("UPDATE engram SET valid_to=NULL, valid_from=? WHERE id=?", [Date.now() + 60000, baseEngram.id]);
+    expect(buildBriefing(ctx.db).engrams).toEqual([]);
+
     expect(() => buildBriefing(ctx.db, { threadRef: "missing" })).toThrow("unknown thread");
   } finally {
     ctx.close();

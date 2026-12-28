@@ -11,8 +11,38 @@ def write(name, groups):
         for docs, queries in groups:
             print(json.dumps(dict(docs=docs, queries=queries), ensure_ascii=False), file=target)
 
+def array_items(path):
+    """Decode the public JSON array one history at a time."""
+    decoder = json.JSONDecoder()
+    with path.open(encoding="utf-8") as source:
+        buffer = source.read(65536).lstrip()
+        if not buffer.startswith("["):
+            raise ValueError("Expected a JSON array")
+        buffer = buffer[1:]
+        first = True
+        while True:
+            buffer = buffer.lstrip()
+            if buffer.startswith("]"):
+                return
+            if buffer and not first:
+                if not buffer.startswith(","):
+                    raise ValueError("Expected a comma")
+                buffer = buffer[1:].lstrip()
+                first = True
+            try:
+                item, end = decoder.raw_decode(buffer)
+            except json.JSONDecodeError:
+                block = source.read(65536)
+                if not block:
+                    raise
+                buffer += block
+                continue
+            yield item
+            first = False
+            buffer = buffer[end:]
+
 def longmem():
-    for item in json.loads((folder / "long.json").read_text()):
+    for item in array_items(folder / "long.json"):
         if item["question_id"].endswith("_abs"):
             continue
         ids = item["haystack_session_ids"]

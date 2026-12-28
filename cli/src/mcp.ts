@@ -11,7 +11,6 @@ import {
   findThread,
   getEngram,
   initVault,
-  listDecisions,
   listThreads,
   openBrain,
   openVault,
@@ -35,7 +34,7 @@ interface RpcRequest {
 const TOOLS = [
   {
     name: "memory_search",
-    description: "Search durable memory (engrams) and captured conversation traces.",
+    description: "Search memory with evidence IDs. Use engram for current claims, trace for historical text that may be outdated, or all for both. Use memory_read for the full source.",
     inputSchema: {
       type: "object",
       properties: {
@@ -73,7 +72,7 @@ const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        status: { type: "string", enum: ["active", "paused", "completed", "abandoned", "all"], default: "active" },
+        status: { type: "string", enum: ["active", "blocked", "dormant", "paused", "completed", "abandoned", "all"], default: "active" },
         limit: { type: "integer", minimum: 1, maximum: 50, default: 10 },
       },
     },
@@ -251,12 +250,14 @@ function threads(args: Record<string, unknown>): string {
   const limit = typeof args.limit === "number" ? Math.max(1, Math.min(50, args.limit)) : 10;
   const rows = listThreads(db, { status, limit });
   if (rows.length === 0) return `no ${status === "all" ? "" : `${status} `}threads`;
+  const decisions = db.query(`SELECT statement FROM decision WHERE thread_id=? AND status='active'
+    ORDER BY decided_at DESC LIMIT 2`);
   return rows
     .map((row) => {
       const lines = [`${row.id}  ${row.slug}  [${row.status}] ${row.title}`];
       if (row.goal) lines.push(`  goal  ${row.goal}`);
       if (row.next_action) lines.push(`  next  ${row.next_action}`);
-      for (const decision of listDecisions(db, { threadId: row.id, status: "active", limit: 2 })) {
+      for (const decision of decisions.all(row.id) as { statement: string }[]) {
         lines.push(`  decision  ${decision.statement}`);
       }
       return lines.join("\n");
@@ -287,6 +288,17 @@ function entity(args: Record<string, unknown>): string {
 async function add(args: Record<string, unknown>): Promise<string> {
   const claim = typeof args.claim === "string" ? args.claim.trim() : "";
   if (!claim) throw new Error("claim is required");
+  if (args.confidence !== undefined && (typeof args.confidence !== "number" ||
+      !Number.isFinite(args.confidence) || args.confidence < 0 || args.confidence > 1)) {
+    throw new Error("confidence must be a number between 0 and 1");
+  }
+  if (args.evidence !== undefined && (!Array.isArray(args.evidence) ||
+      !args.evidence.every(value => typeof value === "string" && value.trim()))) {
+    throw new Error("evidence must be an array of trace IDs");
+  }
+  for (const field of ["kind", "predicate", "objectText", "threadId"]) {
+    if (args[field] !== undefined && typeof args[field] !== "string") throw new Error(`${field} must be a string`);
+  }
   const payload = {
     claim,
     kind: typeof args.kind === "string" ? args.kind : "fact",
@@ -294,7 +306,7 @@ async function add(args: Record<string, unknown>): Promise<string> {
     objectText: typeof args.objectText === "string" ? args.objectText : null,
     confidence: typeof args.confidence === "number" ? args.confidence : undefined,
     threadId: typeof args.threadId === "string" ? args.threadId : null,
-    evidence: Array.isArray(args.evidence) ? args.evidence.filter((value) => typeof value === "string") : [],
+    evidence: args.evidence ?? [],
   };
   const viaDaemon = await callDaemon(payload);
   if (viaDaemon) {
@@ -332,7 +344,7 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<st
     case "memory_read":
       return read(args);
     case "memory_thread":
-      return threads(args);
+      return reader().transaction(() => threads(args))();
     case "memory_entity":
       return entity(args);
     case "memory_add":

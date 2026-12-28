@@ -440,6 +440,18 @@ export const migrations: Migration[] = [
     up: db => db.exec(`CREATE INDEX engram_active_object ON engram(object_id)
       WHERE status='active' AND object_id IS NOT NULL`),
   },
+  {
+    version: 8,
+    name: "index incoming memory graph edges",
+    up: db => db.exec(`
+      DROP INDEX engram_active_object;
+      CREATE INDEX engram_object ON engram(object_id, status) WHERE object_id IS NOT NULL;
+      CREATE INDEX engram_replacement ON engram(superseded_by) WHERE superseded_by IS NOT NULL;
+      CREATE INDEX thread_link_reverse ON thread_link(target_id, thread_id, relation);
+      CREATE INDEX core_link_reverse ON core_link(target, core_id);
+      CREATE INDEX entity_link_reverse ON entity_link(right_id, left_id, kind);
+    `),
+  },
 ];
 
 export const SCHEMA_VERSION = migrations[migrations.length - 1].version;

@@ -315,7 +315,7 @@ Set `BRAIN_HOME` to use a different directory (tests and scratch brains do this)
 
 ## Project status
 
-Schema v7 indexes active object references. Writable opens back up older databases before migration.
+Schema v8 indexes incoming graph links and claim replacements. Writable opens back up older databases before migration.
 
 Working and verified on live data: OpenCode import/ingest, FTS search, vault
 writes and reindex, manual engrams/threads/decisions, daemon + spool, rule and LLM

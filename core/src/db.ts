@@ -63,17 +63,20 @@ export function openBrain(home = brainHome(), opts: OpenOptions = {}): BrainDb {
   }
 
   if (opts.readonly) {
-    const probe = new Database(file, { readonly: true });
-    const version = userVersion(probe);
-    probe.close();
-    if (version > SCHEMA_VERSION) {
-      throw new Error(
-        `database schema v${version} is newer than this build (v${SCHEMA_VERSION}); refusing to open`,
-      );
-    }
     const db = new Database(file, { readonly: true });
-    db.exec("PRAGMA busy_timeout = 5000");
-    return db;
+    try {
+      db.exec("PRAGMA busy_timeout = 5000");
+      const version = userVersion(db);
+      if (version > SCHEMA_VERSION) {
+        throw new Error(
+          `database schema v${version} is newer than this build (v${SCHEMA_VERSION}); refusing to open`,
+        );
+      }
+      return db;
+    } catch (error) {
+      db.close();
+      throw error;
+    }
   }
 
   const existed = existsSync(file);
