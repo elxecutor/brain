@@ -10,6 +10,8 @@ export interface MemoryHit {
   snippet: string;
   at: number | null;
   score: number;
+  evidence?: string[];
+  via?: string;
 }
 
 export function searchEngrams(db: BrainDb, query: string, limit = 10, partial = false): MemoryHit[] {

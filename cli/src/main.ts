@@ -71,6 +71,7 @@ import {
   schemaVersion,
   searchMemory,
   hybridSearch,
+  indexVectors,
   setCoreStatus,
   setEngramStatus,
   stats,
@@ -2119,6 +2120,8 @@ usage:
   brain brief [--thread REF] [--limit N] [--json]
   brain review [--kind all|candidates|questions|disputes] [--limit N] [--json]
   brain mcp
+  brain serve
+  brain index-vectors
   brain mcp-config [--write] [--force] [--json]
   brain unit [--install] [--force] [--ingest-every N] [--json]
   brain question list [--status open|answered|all] [--limit N] [--json]
@@ -2194,6 +2197,19 @@ switch (command) {
     break;
   case "engram":
     cmdEngram();
+    break;
+  case "index-vectors": {
+    const db = openRead();
+    try {
+      await indexVectors(db);
+      console.log("Vector cache ready");
+    } finally {
+      db.close();
+    }
+    break;
+  }
+  case "serve":
+    (await import("./remote.js")).serveRemote();
     break;
   case "mcp":
     await runMcp();

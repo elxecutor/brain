@@ -22,7 +22,7 @@ test("semantic recall, lexical fallback, global cap and retractions", async () =
       kind: "engram", embed: async () => { throw new Error("offline"); },
     });
     expect(fallback[0].id).toBe(car.id);
-    const partial = await hybridSearch(db, "bicycle unknown", { kind: "trace" });
+    const partial = await hybridSearch(db, "bicycle unknown", { kind: "trace", embed });
     expect(partial[0].snippet).toContain("bicycle");
     setEngramStatus(db, car.id, "retracted");
     expect(await hybridSearch(db, "red", { kind: "engram", embed })).toEqual([]);
