@@ -27,27 +27,34 @@ interface SearchOptions {
   feedback?: Feedback;
 }
 
-function textCandidates(db: BrainDb, query: string, kind: SearchKind, depth: number): Candidate[][] {
-  let matches = searchMemory(db, query, { kind, limit: depth });
-  if (!matches.length && /\s/.test(query.trim())) {
-    matches = searchMemory(db, query, { kind, limit: depth, partial: true });
-    const terms = contentTerms(query);
-    for (const hit of matches) {
-      const words = hit.snippet.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-      const coverage = terms.filter(term => words.some(word => word.startsWith(term))).length;
-      hit.score *= 1 + coverage * COVERAGE_WEIGHT;
-    }
-    matches.sort((a, b) => a.score - b.score);
+function keywordMatches(db: BrainDb, query: string, kind: SearchKind, limit: number): MemoryHit[] {
+  const exact = searchMemory(db, query, { kind, limit });
+  if (exact.length || !/\s/.test(query.trim())) return exact;
+
+  const matches = searchMemory(db, query, { kind, limit, partial: true });
+  const terms = contentTerms(query);
+  for (const hit of matches) {
+    const words = hit.snippet.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+    const coverage = terms.filter(term => words.some(word => word.startsWith(term))).length;
+    hit.score *= 1 + coverage * COVERAGE_WEIGHT;
   }
+  return matches.sort((a, b) => a.score - b.score);
+}
+
+function textCandidates(db: BrainDb, query: string, kind: SearchKind, depth: number): Candidate[][] {
   if (!["all", "trace", "engram"].includes(kind)) throw new Error("invalid search kind");
+  const matches = keywordMatches(db, query, kind, depth);
   if (kind === "trace") return [matches];
 
   const superseded = db.query(`SELECT 'engram' AS type, e.id, e.kind, e.claim AS snippet, e.created_at AS at
       FROM engram_fts JOIN engram e ON e.rowid=engram_fts.rowid
       WHERE engram_fts MATCH ? AND e.superseded_by IS NOT NULL
       ORDER BY rank LIMIT ?`).all(ftsMatchExpression(query), depth) as Candidate[];
-  const name = normalizeEntity(query);
-  const aliases = db.query(`WITH names AS MATERIALIZED (
+  return [matches, superseded, aliasMatches(db, normalizeEntity(query), depth)];
+}
+
+function aliasMatches(db: BrainDb, name: string, depth: number): Candidate[] {
+  return db.query(`WITH names AS MATERIALIZED (
       SELECT id FROM entity WHERE status='active' AND normalized=?
       UNION SELECT a.entity_id FROM entity_alias a JOIN entity n ON n.id=a.entity_id
       WHERE n.status='active' AND a.normalized=?
@@ -61,7 +68,6 @@ function textCandidates(db: BrainDb, query: string, kind: SearchKind, depth: num
     SELECT 'engram' AS type, e.id, e.kind, e.claim AS snippet, e.created_at AS at
     FROM linked CROSS JOIN engram e WHERE e.rowid=linked.ref
     ORDER BY at DESC, e.rowid DESC LIMIT ?`).all(name, name, depth) as Candidate[];
-  return [matches, superseded, aliases];
 }
 
 function fuseRanks(lists: Candidate[][], vectors: MemoryHit[]): MemoryHit[] {
