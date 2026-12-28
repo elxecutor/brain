@@ -14,7 +14,7 @@ import {
   listThreads,
   openBrain,
   openVault,
-  searchMemory,
+  hybridSearch,
   type BrainDb,
   type SearchKind,
 } from "brain-core";
@@ -36,7 +36,7 @@ const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Full-text query." },
+        query: { type: "string", description: "Semantic and full-text query." },
         kind: { type: "string", enum: ["all", "engram", "trace"], default: "all" },
         limit: { type: "integer", minimum: 1, maximum: 50, default: 10 },
       },
@@ -141,12 +141,12 @@ function formatWhen(at: number | null): string {
   return new Date(at).toISOString().replace("T", " ").slice(0, 16);
 }
 
-function search(args: Record<string, unknown>): string {
+async function search(args: Record<string, unknown>): Promise<string> {
   const query = typeof args.query === "string" ? args.query.trim() : "";
   if (!query) throw new Error("query is required");
   const kind = (typeof args.kind === "string" ? args.kind : "all") as SearchKind;
   const limit = typeof args.limit === "number" ? Math.max(1, Math.min(50, args.limit)) : 10;
-  const hits = searchMemory(reader(), query, { kind, limit });
+  const hits = await hybridSearch(reader(), query, { kind, limit });
   if (hits.length === 0) return `no results for ${JSON.stringify(query)}`;
   return hits
     .map((hit) => {

@@ -70,6 +70,7 @@ import {
   reverseDecision,
   schemaVersion,
   searchMemory,
+  hybridSearch,
   setCoreStatus,
   setEngramStatus,
   stats,
@@ -297,6 +298,37 @@ function countsByKind(db: ReturnType<typeof openBrain>): Record<string, number> 
   return Object.fromEntries(rows.map((row) => [row.kind, row.c]));
 }
 
+function importPlugin(): void {
+  const path = flag("db");
+  if (!path) throw new Error("pass --db PATH to one trusted plugin shard");
+  const dry = has("dry-run");
+  if (!dry && existsSync(socketPath())) throw new Error("stop braind before importing plugin shards");
+  const source = new Database(path, { readonly: true });
+  try {
+    const rows = source.query(`SELECT content, created_at FROM memories
+      WHERE tier = 'neocortex' AND length(trim(content)) > 0`).all() as
+      { content: string; created_at: number }[];
+    let added = 0;
+    if (!dry) {
+      const vault = initVault(brainHome());
+      const db = openBrain();
+      try {
+        for (const row of rows) {
+          const result = addEngram(db, {
+            claim: row.content, eventAt: row.created_at, origin: "plugin",
+          }, vault);
+          if (result.created) added++;
+        }
+      } finally {
+        db.close();
+      }
+    }
+    console.log(JSON.stringify({ eligible: rows.length, added, dryRun: dry }));
+  } finally {
+    source.close();
+  }
+}
+
 async function cmdImport(ingest: boolean): Promise<void> {
   const source = flag("db") ?? defaultSource();
   if (!existsSync(source)) {
@@ -312,7 +344,7 @@ async function cmdImport(ingest: boolean): Promise<void> {
   if (!["none", "safe", "all"].includes(attachments)) throw new Error("invalid attachments mode");
   const roots = allowRoots();
 
-  let report: Record<string, any>;
+  let report: Record<string, any> | undefined;
   let addedConversations = 0;
   let addedTools = 0;
   let addedSystem = 0;
@@ -348,7 +380,7 @@ async function cmdImport(ingest: boolean): Promise<void> {
     }
   }
 
-  if (!viaDaemon) {
+  if (!report) {
     const db = dryRun ? openRead() : openBrain();
     const before = countsByKind(db);
     const options = {
@@ -456,7 +488,7 @@ function cmdStats(): void {
   }
 }
 
-function cmdSearch(): void {
+async function cmdSearch(): Promise<void> {
   const query = positionals().join(" ").trim();
   if (!query) {
     console.error("usage: brain search <query> [--kind all|engram|trace] [--limit N]");
@@ -468,7 +500,7 @@ function cmdSearch(): void {
   }
   const limit = flag("limit") ? Number(flag("limit")) : 10;
   const db = openRead();
-  const rows = searchMemory(db, query, { kind: kind as "all" | "engram" | "trace", limit });
+  const rows = await hybridSearch(db, query, { kind: kind as "all" | "engram" | "trace", limit });
   db.close();
 
   if (has("json")) {
@@ -480,14 +512,9 @@ function cmdSearch(): void {
     console.log("no results");
     return;
   }
-  for (const group of ["engram", "trace"] as const) {
-    const hits = rows.filter((row) => row.type === group);
-    if (hits.length === 0) continue;
-    console.log(group === "engram" ? "engrams" : "traces");
-    for (const row of hits) {
-      console.log(`  ${when(row.at)}  ${row.kind.padEnd(12)} ${row.id}`);
-      console.log(`    ${row.snippet.replace(/\s+/g, " ").slice(0, 240)}`);
-    }
+  for (const row of rows) {
+    console.log(`  ${when(row.at)}  ${row.type}/${row.kind} ${row.id}`);
+    console.log(`    ${row.snippet.replace(/\s+/g, " ").slice(0, 240)}`);
   }
 }
 
@@ -2047,6 +2074,7 @@ usage:
   brain start [--ingest-every SECONDS] [--json]
   brain stop
   brain status [--json]
+  brain import plugin --db PATH [--dry-run]
   brain import opencode [--db PATH] [--source-id KEY] [--limit N] [--dry-run] [--no-legacy] [--attachments none|safe|all] [--allow-root PATH]... [--json]
   brain ingest opencode [--db PATH] [--source-id KEY] [--dry-run] [--no-legacy] [--attachments none|safe|all] [--allow-root PATH]... [--json]
   brain stats [--json]
@@ -2120,6 +2148,10 @@ switch (command) {
     await cmdStatus();
     break;
   case "import":
+    if (positionals()[0] === "plugin") {
+      importPlugin();
+      break;
+    }
     if (positionals()[0] !== "opencode") {
       console.error("usage: brain import opencode [--db PATH]");
       process.exit(1);
@@ -2137,7 +2169,7 @@ switch (command) {
     cmdStats();
     break;
   case "search":
-    cmdSearch();
+    await cmdSearch();
     break;
   case "read":
     cmdRead();

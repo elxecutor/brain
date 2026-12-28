@@ -2,7 +2,8 @@
 
 ## brain — local-first agent memory
 
-This repository is a fork of `elxecutor/brain` rewritten around a three-tier memory ladder:
+Keep MCP as the primary agent interface and preserve local vector retrieval alongside FTS.
+Brain uses a three-tier memory ladder:
 `trace` → `engram` → `core`. The design in `docs/plan/` is the source of truth for what and
 why; this file covers how to work in the code.
 

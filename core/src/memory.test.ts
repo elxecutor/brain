@@ -244,7 +244,7 @@ test("CLI exposes manual memory commands and a dependency briefing", () => {
   const run = (...args: string[]) => {
     const result = Bun.spawnSync({
       cmd: [process.execPath, cli, ...args],
-      env: { ...process.env, BRAIN_HOME: home },
+      env: { ...process.env, BRAIN_HOME: home, BRAIN_VECTORS: "off" },
       stdout: "pipe",
       stderr: "pipe",
     });

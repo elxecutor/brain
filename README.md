@@ -14,12 +14,32 @@
 
 brain records what you said and what was answered, distils it into durable facts, curates
 those facts into an evidence-backed profile, and keeps a live model of what you are working
-on. It runs on one machine, in one SQLite file, with a plain-markdown vault you can read and
+on. It runs on one machine, with SQLite and a plain-markdown vault you can read and
 diff.
 
-This repository started as a fork of [elxecutor/brain](https://github.com/elxecutor/brain).
-The original vector-plugin design was replaced by the three-tier design in
-[`docs/plan/`](docs/plan/): `trace` → `engram` → `core`.
+MCP is the primary agent interface. The original OpenCode plugin remains in `plugin/`.
+The [design notes](docs/plan/) describe the memory tiers; vector search is now implemented.
+
+## Hybrid search and migration
+
+`memory_search` and `brain search` combine SQLite BM25 across traces and active engrams
+with local cosine search over active engrams using reciprocal rank fusion. Raw traces
+remain searchable as history even when a derived claim is retracted. Use `kind: "engram"`
+for current claims only. Thread adoption by query stays lexical to avoid unintended writes.
+
+First use downloads quantized `Xenova/all-MiniLM-L6-v2` and embeds uncached claims.
+Text stays local. Set `BRAIN_VECTOR_MODEL` to another compatible q8 feature extraction
+model, `BRAIN_MODEL_CACHE` for model files, or `BRAIN_VECTORS=off` for lexical-only
+operation. Model failures fall back to full text with a stderr warning. The disposable
+`vectors.db` in `BRAIN_HOME` caches embeddings by model and content. Search scans active
+claims linearly; initial indexing can be slow on large collections.
+
+After initialization, stop `braind` and preview each trusted old shard with
+`bun run brain import plugin --db /path/to/shard.db --dry-run`. Remove `--dry-run` to
+copy permanent (`neocortex`) claim text and event timestamps into the current vault.
+The source stays read-only. Choose shards carefully: the destination shares one scope.
+Temporary memories, original vectors, tags, graph links and pin settings are not copied.
+Repeating an import deduplicates claims. Disable the old plugin when switching clients.
 
 ## The ladder
 

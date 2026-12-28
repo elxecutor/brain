@@ -12,57 +12,37 @@ export interface MemoryHit {
   score: number;
 }
 
-export function searchEngrams(db: BrainDb, query: string, limit = 10): MemoryHit[] {
-  try {
-    const rows = db
-      .prepare(
-        `SELECT e.id, e.kind, e.claim, e.created_at, bm25(engram_fts) AS score
-           FROM engram_fts
-           JOIN engram e ON e.rowid = engram_fts.rowid
-          WHERE engram_fts MATCH ?
-          ORDER BY rank
-          LIMIT ?`,
-      )
-      .all(ftsMatchExpression(query), limit) as Array<{
-      id: string;
-      kind: string;
-      claim: string;
-      created_at: number;
-      score: number;
-    }>;
-    return rows.map((row) => ({
-      type: "engram",
-      id: row.id,
-      kind: row.kind,
-      snippet: row.claim,
-      at: row.created_at,
-      score: row.score,
-    }));
-  } catch {
-    return [];
-  }
+export function searchEngrams(db: BrainDb, query: string, limit = 10, partial = false): MemoryHit[] {
+  return db.prepare(
+    `SELECT 'engram' AS type, e.id, e.kind, e.claim AS snippet, e.created_at AS at, bm25(engram_fts) AS score
+       FROM engram_fts
+       JOIN engram e ON e.rowid = engram_fts.rowid
+      WHERE engram_fts MATCH ? AND e.status = 'active'
+      ORDER BY rank
+      LIMIT ?`,
+  ).all(ftsMatchExpression(query, partial), limit) as MemoryHit[];
 }
 
 export function searchMemory(
   db: BrainDb,
   query: string,
-  options: { kind?: SearchKind; limit?: number } = {},
+  options: { kind?: SearchKind; limit?: number; partial?: boolean } = {},
 ): MemoryHit[] {
   const kind = options.kind ?? "all";
   const limit = options.limit ?? 10;
   const hits: MemoryHit[] = [];
-  if (kind === "all" || kind === "engram") hits.push(...searchEngrams(db, query, limit));
+  if (kind === "all" || kind === "engram") hits.push(...searchEngrams(db, query, limit, options.partial));
   if (kind === "all" || kind === "trace") {
-    for (const row of searchTraces(db, query, limit)) {
+    for (const row of searchTraces(db, query, limit, options.partial)) {
       hits.push({
         type: "trace",
         id: row.id,
         kind: row.kind,
         snippet: row.snippet,
         at: row.started_at,
-        score: 0,
+        score: row.score,
       });
     }
   }
-  return hits;
+  return hits.sort((a, b) => a.score - b.score).slice(0, limit);
 }

@@ -154,13 +154,13 @@ export function stats(db: BrainDb, sizeBytes: number, version: string): StatsRep
   };
 }
 
-export function ftsMatchExpression(query: string): string {
+export function ftsMatchExpression(query: string, partial = false): string {
   const terms = query
     .split(/\s+/)
     .map((term) => term.trim())
     .filter(Boolean)
     .map((term) => `"${term.replace(/"/g, '""')}"`);
-  return terms.length === 0 ? '""' : terms.join(" AND ");
+  return terms.length === 0 ? '""' : terms.join(partial ? " OR " : " AND ");
 }
 
 const SNIPPET = "snippet(trace_fts, %d, '[', ']', '…', 12)";
@@ -169,10 +169,11 @@ export function searchTraces(
   db: BrainDb,
   query: string,
   limit = 10,
-): Array<{ id: string; kind: string; started_at: number; snippet: string }> {
+  partial = false,
+): Array<{ id: string; kind: string; started_at: number; snippet: string; score: number }> {
   return db
     .prepare(
-      `SELECT t.id, t.kind, t.started_at,
+      `SELECT t.id, t.kind, t.started_at, bm25(trace_fts) AS score,
               CASE WHEN ${SNIPPET.replace("%d", "0")} LIKE '%[%'
                    THEN ${SNIPPET.replace("%d", "0")}
                    ELSE ${SNIPPET.replace("%d", "1")} END AS snippet
@@ -182,11 +183,12 @@ export function searchTraces(
         ORDER BY rank
         LIMIT ?`,
     )
-    .all(ftsMatchExpression(query), limit) as Array<{
+    .all(ftsMatchExpression(query, partial), limit) as Array<{
     id: string;
     kind: string;
     started_at: number;
     snippet: string;
+    score: number;
   }>;
 }
 

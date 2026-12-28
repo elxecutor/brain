@@ -4,10 +4,32 @@ import { join } from "node:path";
 
 const cli = join(import.meta.dir, "../../cli/src/main.ts");
 
+test.skipIf(!process.env.BRAIN_MODEL_CACHE)("MCP recalls paraphrases across restarts", () => {
+  const home = mkdtempSync("/tmp/opencode/brain-semantic-");
+  try {
+    run(home, "init");
+    run(home, "add", "My automobile needs new tires");
+    const request = JSON.stringify({
+      jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name: "memory_search", arguments: { query: "car wheels" } },
+    });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const child = Bun.spawnSync({
+        cmd: [process.execPath, cli, "mcp"],
+        env: { ...process.env, BRAIN_HOME: home, BRAIN_VECTORS: "on" },
+        stdin: Buffer.from(request + "\n"),
+      });
+      expect(JSON.parse(child.stdout.toString()).result.content[0].text).toContain("automobile");
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 60000);
+
 function run(home: string, ...args: string[]): string {
   const result = Bun.spawnSync({
     cmd: [process.execPath, cli, ...args],
-    env: { ...process.env, BRAIN_HOME: home },
+    env: { ...process.env, BRAIN_HOME: home, BRAIN_VECTORS: "off" },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -25,7 +47,7 @@ test("mcp speaks JSON-RPC and exposes memory tools", async () => {
 
     const child = Bun.spawn({
       cmd: [process.execPath, cli, "mcp"],
-      env: { ...process.env, BRAIN_HOME: home },
+      env: { ...process.env, BRAIN_HOME: home, BRAIN_VECTORS: "off" },
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
@@ -85,10 +107,14 @@ test("mcp speaks JSON-RPC and exposes memory tools", async () => {
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as Record<string, any>);
-    const byId = new Map(messages.map((message) => [message.id, message]));
+    const byId = (id: number) => {
+      const message = messages.find(entry => entry.id === id);
+      if (!message) throw new Error(`Missing MCP response ${id}`);
+      return message;
+    };
 
-    expect(byId.get(1).result.serverInfo.name).toBe("brain");
-    expect(byId.get(2).result.tools.map((tool: { name: string }) => tool.name)).toEqual([
+    expect(byId(1).result.serverInfo.name).toBe("brain");
+    expect(byId(2).result.tools.map((tool: { name: string }) => tool.name)).toEqual([
       "memory_search",
       "memory_context",
       "memory_read",
@@ -96,16 +122,16 @@ test("mcp speaks JSON-RPC and exposes memory tools", async () => {
       "memory_entity",
       "memory_add",
     ]);
-    expect(byId.get(3).result.content[0].text).toContain("User's name is Imran");
-    expect(byId.get(4).result.content[0].text).toContain("created eng_");
-    expect(byId.get(5).result.content[0].text).toContain("Deborah Fashidah");
-    expect(byId.get(5).result.content[0].text).toContain("aliases");
-    expect(byId.get(6).result.content[0].text).toContain("PayProof");
-    expect(byId.get(6).result.content[0].text).toContain("finish footer");
-    expect(byId.get(7).result.isError).toBe(true);
-    expect(byId.get(8).result.resources[0].uri).toBe("brain://briefing");
-    expect(byId.get(9).result.contents[0].text).toContain("briefing");
-    expect(byId.get(10).error.code).toBe(-32602);
+    expect(byId(3).result.content[0].text).toContain("User's name is Imran");
+    expect(byId(4).result.content[0].text).toContain("created eng_");
+    expect(byId(5).result.content[0].text).toContain("Deborah Fashidah");
+    expect(byId(5).result.content[0].text).toContain("aliases");
+    expect(byId(6).result.content[0].text).toContain("PayProof");
+    expect(byId(6).result.content[0].text).toContain("finish footer");
+    expect(byId(7).result.isError).toBe(true);
+    expect(byId(8).result.resources[0].uri).toBe("brain://briefing");
+    expect(byId(9).result.contents[0].text).toContain("briefing");
+    expect(byId(10).error.code).toBe(-32602);
 
     const search = run(home, "search", "dark mode", "--kind", "engram", "--json");
     expect(search).toContain("User prefers dark mode");

@@ -6,5 +6,8 @@
   "scripts": {
     "brain": "bun run cli/src/main.ts",
     "test": "bun test"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "4.2.0"
   }
 }

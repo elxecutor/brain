@@ -172,6 +172,7 @@ export {
   type QuestionRow,
 } from "./questions.js";
 export { searchEngrams, searchMemory, type MemoryHit, type SearchKind } from "./search.js";
+export { hybridSearch } from "./hybrid.js";
 export {
   activeSpoolPath,
   appendSpool,
