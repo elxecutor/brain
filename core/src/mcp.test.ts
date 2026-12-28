@@ -121,6 +121,8 @@ test("mcp speaks JSON-RPC and exposes memory tools", async () => {
       "memory_thread",
       "memory_entity",
       "memory_add",
+      "memory_feedback",
+      "memory_graph",
     ]);
     expect(byId(3).result.content[0].text).toContain("User's name is Imran");
     expect(byId(4).result.content[0].text).toContain("created eng_");

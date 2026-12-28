@@ -15,7 +15,9 @@ import {
   openBrain,
   openVault,
   hybridSearch,
+  traverse,
   type BrainDb,
+  recordFeedback,
   type SearchKind,
 } from "brain-core";
 
@@ -50,6 +52,7 @@ const TOOLS = [
       type: "object",
       properties: {
         thread: { type: "string", description: "Optional thread id or slug to focus." },
+        query: { type: "string", description: "Include matching current claims and citations." },
         limit: { type: "integer", minimum: 1, maximum: 50, default: 5 },
       },
     },
@@ -103,6 +106,28 @@ const TOOLS = [
       required: ["claim"],
     },
   },
+  {
+    name: "memory_feedback",
+    description: "Persist a usefulness vote for a claim without editing its text.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" }, useful: { type: "boolean" } },
+      required: ["id", "useful"],
+    },
+  },
+  {
+    name: "memory_graph",
+    description: "Follow evidence, corrections, entities and backlinks by exact record ID.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        depth: { type: "integer", minimum: 1, maximum: 3 },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
+      },
+      required: ["id"],
+    },
+  },
 ];
 
 let readDb: BrainDb | null = null;
@@ -151,7 +176,8 @@ async function search(args: Record<string, unknown>): Promise<string> {
   return hits
     .map((hit) => {
       const at = hit.at ? `${formatWhen(hit.at)}  ` : "";
-      return `${at}[${hit.type}/${hit.kind}] ${hit.id}\n  ${hit.snippet}`;
+      const source = hit.type === "engram" ? ` evidence: ${hit.evidence?.join(", ")}` : " historical";
+      return `${at}[${hit.type}/${hit.kind}] ${hit.id}${source}${hit.via ? ` corrected from ${hit.via}` : ""}\n  ${hit.snippet}`;
     })
     .join("\n");
 }
@@ -173,9 +199,9 @@ function context(args: Record<string, unknown>): string {
     lines.push(`thread  ${row.slug} [${row.status}] ${row.title}${row.nextAction ? ` · next: ${row.nextAction}` : ""}`);
   }
   for (const row of brief.decisions) {
-    lines.push(`decision ${row.statement}${row.rationale ? ` · because ${row.rationale}` : ""}`);
+    lines.push(`decision ${row.id} ${row.statement}${row.rationale ? ` · because ${row.rationale}` : ""}`);
   }
-  for (const row of brief.engrams) lines.push(`engram  [${row.kind}] ${row.claim}`);
+  for (const row of brief.engrams) lines.push(`engram  ${row.id} [${row.kind}] ${row.claim}`);
   for (const row of brief.core) lines.push(`core    ${row.section} · ${row.content}`);
   for (const row of brief.questions) lines.push(`question ${row.question}`);
   return lines.join("\n");
@@ -191,6 +217,7 @@ function read(args: Record<string, unknown>): string {
     return [
       `${engram.id}  [${engram.kind}/${engram.status}] confidence ${engram.confidence}`,
       engram.claim,
+      engram.superseded_by ? `replaced by ${engram.superseded_by}` : "",
       engram.predicate ? `predicate ${engram.predicate}${engram.object_text ? ` → ${engram.object_text}` : ""}` : "",
       `evidence  ${engram.evidence.join(", ")}`,
     ]
@@ -295,10 +322,22 @@ async function add(args: Record<string, unknown>): Promise<string> {
 
 async function callTool(name: string, args: Record<string, unknown>): Promise<string> {
   switch (name) {
+    case "memory_feedback": {
+      if (typeof args.id !== "string" || typeof args.useful !== "boolean" ||
+          !getEngram(reader(), args.id)) throw new Error("expected a known engram id and boolean useful");
+      await recordFeedback(args.id, args.useful);
+      return "Ranking feedback saved.";
+    }
+    case "memory_graph":
+      return JSON.stringify(traverse(reader(), String(args.id ?? ""), Number(args.depth ?? 2), Number(args.limit ?? 30)));
     case "memory_search":
       return search(args);
-    case "memory_context":
-      return context(args);
+    case "memory_context": {
+      const brief = context(args);
+      if (typeof args.query !== "string" || !args.query.trim()) return brief;
+      const matches = await search({ query: args.query, kind: "engram", limit: args.limit ?? 5 });
+      return `${brief}\n\nRelevant claims (across threads):\n${matches}`;
+    }
     case "memory_read":
       return read(args);
     case "memory_thread":
@@ -312,7 +351,9 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<st
   }
 }
 
-async function handle(line: string): Promise<void> {
+export async function handle(line: string, send: (value: unknown) => void = value => {
+  process.stdout.write(`${JSON.stringify(value)}\n`);
+}, remote = false): Promise<void> {
   let request: RpcRequest;
   try {
     request = JSON.parse(line) as RpcRequest;
@@ -323,17 +364,17 @@ async function handle(line: string): Promise<void> {
   const id = request.id ?? null;
   const reply = (result: unknown): void => {
     if (request.id === undefined || request.id === null) return;
-    process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
+    send({ jsonrpc: "2.0", id, result });
   };
   const error = (code: number, message: string): void => {
     if (request.id === undefined || request.id === null) return;
-    process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } })}\n`);
+    send({ jsonrpc: "2.0", id, error: { code, message } });
   };
 
   try {
     switch (request.method) {
       case "initialize":
-        reply({ protocolVersion: PROTOCOL, capabilities: { tools: {}, resources: {} }, serverInfo: SERVER });
+        reply({ protocolVersion: remote ? "2025-06-18" : PROTOCOL, capabilities: { tools: {}, resources: {} }, serverInfo: SERVER });
         return;
       case "ping":
         reply({});
