@@ -1,118 +1,12 @@
-import { retrievalStore, loadFeedback, type Feedback } from "./retrieval-store.js";
-import { join } from "node:path";
-import { cosineSimilarity } from "../../plugin/src/text/cosine.js";
-import { brainHome, type BrainDb } from "./db.js";
-import { digest } from "./ids.js";
+import type { BrainDb } from "./db.js";
+import { loadFeedback, type Feedback } from "./retrieval-store.js";
+import { vectorCandidates, type Embed } from "./vector-index.js";
 import { searchMemory, type MemoryHit, type SearchKind } from "./search.js";
 import { resolveHits } from "./relations.js";
 import { ftsMatchExpression } from "./trace.js";
 import { rerank } from "./rerank.js";
 
-type Embed = (text: string) => Promise<Float32Array>;
-const model = process.env.BRAIN_VECTOR_MODEL || "Xenova/all-MiniLM-L6-v2";
-let encoder: Promise<Embed> | undefined;
-
-async function loadEncoder(): Promise<Embed> {
-  const { pipeline } = await import("@huggingface/transformers");
-  const extract = await pipeline("feature-extraction", model, {
-    dtype: "q8",
-    cache_dir: process.env.BRAIN_MODEL_CACHE || join(brainHome(), ".model-cache"),
-  });
-  return async (text) => {
-    const result = await extract(text, { pooling: "mean", normalize: true });
-    return new Float32Array(result.data as Float32Array);
-  };
-}
-
-type Row = Omit<MemoryHit, "score">;
-type Lookup = (target: Float32Array, depth: number) => MemoryHit[];
-const snapshots = new WeakMap<BrainDb, Map<string, Lookup>>();
-
-async function build(rows: Row[], encode: Embed, ephemeral: boolean): Promise<Lookup> {
-  const cache = await retrievalStore(ephemeral);
-  try {
-    const vectors: Float32Array[] = [];
-    for (const row of rows) {
-      const key = digest(model, "q8-mean-v1", row.snippet);
-      const stored = await cache.get(key);
-      let vector: Float32Array;
-      if (stored && stored.byteLength > 0 && stored.byteLength % 4 === 0) {
-        vector = new Float32Array(Uint8Array.from(stored).buffer);
-      } else {
-        vector = await encode(row.snippet);
-        await cache.put(key, new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength));
-      }
-      vectors.push(vector);
-    }
-    if (rows.length >= 64) {
-      try {
-        const { Index, MetricKind } = await import("usearch");
-        const index = new Index(vectors[0].length, MetricKind.Cos);
-        vectors.forEach((vector, i) => index.add(BigInt(i), vector));
-        return (target, depth) => {
-          const matches = index.search(target, Math.min(rows.length, depth), 1);
-          return Array.from(matches.keys, (key, i) => ({
-            ...rows[Number(key)], score: 1 - matches.distances[i],
-          }));
-        };
-      } catch (error) {
-        console.error(`HNSW unavailable; using exact cosine: ${String(error)}`);
-      }
-    }
-    return target => rows.map((row, i) => ({ ...row, score: cosineSimilarity(target, vectors[i]) }))
-      .sort((a, b) => b.score - a.score);
-  } finally {
-    await cache.close();
-  }
-}
-
-async function semantic(db: BrainDb, query: string, kind: SearchKind, depth: number, embed?: Embed) {
-  const count = Number(process.env.BRAIN_TRACE_WINDOW ?? -1);
-  if (!Number.isSafeInteger(count) || count < -1) throw new Error("invalid BRAIN_TRACE_WINDOW");
-  const revision = JSON.stringify(db.query("SELECT data_version, total_changes() FROM pragma_data_version").get());
-  const key = `${revision}:${kind}:${count}`;
-  const indexes = snapshots.get(db) ?? new Map<string, Lookup>();
-  let lookup = embed ? undefined : indexes.get(key);
-  if (!lookup) {
-    const rows: Row[] = [];
-    const append = (item: Row) => {
-      for (let start = 0; start < item.snippet.length; start += 640) {
-        rows.push({ ...item, snippet: item.snippet.slice(start, start + 800) });
-        if (start + 800 >= item.snippet.length) break;
-      }
-    };
-    if (kind !== "trace") {
-      for (const row of db.query(`SELECT 'engram' AS type, id, kind, claim AS snippet, created_at AS at
-        FROM engram WHERE status='active'`).iterate()) append(row as Row);
-    }
-    if (kind !== "engram" && count) {
-      const traces = db.query(`SELECT 'trace' AS type, id, kind, started_at AS at,
-        user_text || char(10) || coalesce(assistant_text,'') AS snippet
-        FROM trace ORDER BY started_at DESC LIMIT ?`).iterate(count);
-      for (const item of traces) append(item as Row);
-    }
-    if (!rows.length) return [];
-    lookup = await build(rows, embed ?? await (encoder ??= loadEncoder()), !!embed);
-    if (!embed) {
-      for (const prior of indexes.keys()) if (!prior.startsWith(`${revision}:`)) indexes.delete(prior);
-      indexes.set(key, lookup);
-      snapshots.set(db, indexes);
-    }
-  }
-  if (!depth) return [];
-  const encode = embed ?? await (encoder ??= loadEncoder());
-  const unique = new Map<string, MemoryHit>();
-  for (const hit of lookup(await encode(query), depth * 4)) {
-    if (hit.score >= 0.35 && !unique.has(hit.id)) unique.set(hit.id, hit);
-    if (unique.size >= depth) break;
-  }
-  return [...unique.values()];
-}
-
-export async function indexVectors(db: BrainDb) {
-  if (process.env.BRAIN_VECTORS === "off") throw new Error("Vector retrieval is disabled");
-  await semantic(db, "", "all", 0);
-}
+export { indexVectors } from "./vector-index.js";
 
 const CANDIDATE_MULTIPLIER = 3;
 const RRF_OFFSET = 60;
@@ -180,14 +74,7 @@ export async function hybridSearch(db: BrainDb, query: string, options: SearchOp
   if (!query.trim()) return [];
   const depth = limit * CANDIDATE_MULTIPLIER;
   const lists = textCandidates(db, query, kind, depth);
-  if (embed || process.env.BRAIN_VECTORS !== "off") {
-    try {
-      lists.push(await semantic(db, query, kind, depth, embed));
-    } catch (error) {
-      encoder = undefined;
-      console.error(`Vector search unavailable; using full text: ${String(error)}`);
-    }
-  }
+  lists.push(await vectorCandidates(db, query, kind, depth, embed));
   const resolved = resolveHits(db, fuseRanks(lists), kind === "trace");
   const ordered = embed ? resolved : await rerank(query, resolved);
   const feedback = options.feedback ?? (embed ? undefined : await loadFeedback().catch(() => undefined));
