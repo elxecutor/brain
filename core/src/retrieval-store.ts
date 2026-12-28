@@ -43,6 +43,8 @@ export async function retrievalStore(ephemeral = false) {
   const db = new Database(ephemeral ? ":memory:" : join(brainHome(), "vectors.db"));
   const votesDb = new Database(ephemeral ? ":memory:" : join(brainHome(), "feedback.db"));
   db.exec(`PRAGMA busy_timeout=3000;
+    PRAGMA journal_mode=WAL;
+    PRAGMA synchronous=NORMAL;
     CREATE TABLE IF NOT EXISTS vectors (key TEXT PRIMARY KEY, data BLOB NOT NULL)`);
   votesDb.exec(`PRAGMA busy_timeout=3000;
     CREATE TABLE IF NOT EXISTS feedback (id TEXT PRIMARY KEY, useful INTEGER NOT NULL, at INTEGER NOT NULL)`);

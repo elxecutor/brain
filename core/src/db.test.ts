@@ -6,6 +6,33 @@ import { backup, openBrain } from "./db.js";
 import { migrations, SCHEMA_VERSION } from "./schema.js";
 import { searchTraces, stats, upsertTrace } from "./trace.js";
 import { importOpencode } from "./import/opencode.js";
+import { vectorRevision } from "./vector-index.js";
+
+test("v8 readers use conservative invalidation until a backed-up v9 migration", () => {
+  const home = mkdtempSync("/tmp/opencode/brain-v9-");
+  try {
+    const original = new Database(join(home, "index.db"));
+    for (const migration of migrations.slice(0, 8)) migration.up(original);
+    original.exec("PRAGMA user_version=8");
+    const reader = openBrain(home, { readonly: true });
+    const before = vectorRevision(reader, "all", -1);
+    original.exec("INSERT INTO schema_meta VALUES ('test', '1')");
+    expect(vectorRevision(reader, "all", -1)).not.toBe(before);
+    reader.close();
+    original.close();
+    const writer = openBrain(home);
+    try {
+      const after = vectorRevision(writer, "all", -1);
+      writer.exec("UPDATE schema_meta SET value='2' WHERE key='test'");
+      expect(vectorRevision(writer, "all", -1)).toBe(after);
+    } finally {
+      writer.close();
+    }
+    expect(readdirSync(home).some(name => /^index\.db\.v8-\d+\.bak$/.test(name))).toBe(true);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 
 test("v8 backs up v7 and indexes reverse edges without migrating read-only clients", () => {
   const home = mkdtempSync("/tmp/opencode/brain-v8-");

@@ -10,6 +10,8 @@ export function chunkStore(model: string, count: CountTokens, ephemeral: boolean
   const config = JSON.stringify(options);
   const db = new Database(ephemeral ? ":memory:" : join(brainHome(), "chunks.db"));
   db.exec(`PRAGMA busy_timeout=3000;
+    PRAGMA journal_mode=WAL;
+    PRAGMA synchronous=NORMAL;
     CREATE TABLE IF NOT EXISTS chunks (
       parent_id TEXT, chunk_index INTEGER, embedding_model TEXT, config TEXT, content_hash TEXT,
       start INTEGER, end INTEGER, chunk_tokens INTEGER,

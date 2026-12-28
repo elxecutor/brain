@@ -23,6 +23,9 @@ import {
 
 const SERVER = { name: "brain", version: "0.0.2" };
 const PROTOCOL = "2024-11-05";
+const STDIO_PROTOCOLS = new Set([PROTOCOL, "2025-03-26", "2025-06-18"]);
+const MAX_FRAME_BYTES = 1024 * 1024;
+const DRAIN_TIMEOUT_MS = 30_000;
 
 interface RpcRequest {
   jsonrpc: string;
@@ -356,7 +359,7 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<st
 
 export async function handle(line: string, send: (value: unknown) => void = value => {
   process.stdout.write(`${JSON.stringify(value)}\n`);
-}, remote = false): Promise<void> {
+}, remote = false, session?: { initialized: boolean }): Promise<void> {
   let request: RpcRequest;
   try {
     request = JSON.parse(line) as RpcRequest;
@@ -382,9 +385,22 @@ export async function handle(line: string, send: (value: unknown) => void = valu
 
   try {
     switch (request.method) {
-      case "initialize":
-        reply({ protocolVersion: remote ? "2025-06-18" : PROTOCOL, capabilities: { tools: {}, resources: {} }, serverInfo: SERVER });
+      case "initialize": {
+        const requested = request.params?.protocolVersion;
+        if (requested !== undefined && typeof requested !== "string") {
+          error(-32602, "protocolVersion must be a string");
+          return;
+        }
+        if (session?.initialized) {
+          error(-32600, "Already initialized");
+          return;
+        }
+        if (session) session.initialized = true;
+        const protocolVersion = remote ? "2025-06-18" :
+          requested && STDIO_PROTOCOLS.has(requested) ? requested : PROTOCOL;
+        reply({ protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: SERVER });
         return;
+      }
       case "ping":
         reply({});
         return;
@@ -442,31 +458,68 @@ export async function handle(line: string, send: (value: unknown) => void = valu
 }
 
 export async function runMcp(): Promise<void> {
+  const session = { initialized: false };
+  const input = Bun.stdin.stream().getReader();
+  let stopping = false;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    void input.cancel().catch(() => {});
+  };
+  const disconnected = (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EPIPE") process.exitCode = 1;
+    stop();
+  };
+  process.on("SIGTERM", stop);
+  process.on("SIGINT", stop);
+  process.stdout.on("error", disconnected);
+  async function write(value: unknown) {
+    if (!process.stdout.write(`${JSON.stringify(value)}\n`)) {
+      await once(process.stdout, "drain", { signal: AbortSignal.timeout(DRAIN_TIMEOUT_MS) });
+    }
+  }
   async function dispatch(line: string) {
-    let drain: Promise<unknown> | undefined;
-    await handle(line, value => {
-      if (!process.stdout.write(`${JSON.stringify(value)}\n`)) {
-        drain = once(process.stdout, "drain", { signal: AbortSignal.timeout(30_000) });
-      }
-    });
-    if (drain) await drain;
+    let reply: unknown;
+    await handle(line, value => { reply = value; }, false, session);
+    if (reply !== undefined) await write(reply);
   }
   const decoder = new TextDecoder();
   let buffer = "";
+  let bytes = 0;
   try {
-    for await (const chunk of Bun.stdin.stream()) {
-      buffer += decoder.decode(chunk, { stream: true });
-      let index = buffer.indexOf("\n");
-      while (index >= 0) {
-        const line = buffer.slice(0, index).trim();
-        buffer = buffer.slice(index + 1);
-        if (line) await dispatch(line);
-        index = buffer.indexOf("\n");
+    while (!stopping) {
+      const { value: chunk, done } = await input.read();
+      if (done) break;
+      let start = 0;
+      while (start < chunk.length && !stopping) {
+        const newline = chunk.indexOf(10, start);
+        const end = newline < 0 ? chunk.length : newline;
+        const prior = bytes;
+        bytes += end - start;
+        if (bytes <= MAX_FRAME_BYTES) {
+          buffer += decoder.decode(chunk.subarray(start, end), { stream: newline < 0 });
+          if (newline >= 0 && buffer.trim()) await dispatch(buffer.trim());
+        } else if (prior <= MAX_FRAME_BYTES) {
+          decoder.decode();
+          buffer = "";
+          await write({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request exceeds 1 MiB" } });
+        }
+        if (newline < 0) break;
+        start = newline + 1;
+        bytes = 0;
+        buffer = "";
       }
     }
     const tail = (buffer + decoder.decode()).trim();
-    if (tail) await dispatch(tail);
+    if (!stopping && tail) await dispatch(tail);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EPIPE") throw error;
   } finally {
+    stop();
+    process.off("SIGTERM", stop);
+    process.off("SIGINT", stop);
+    process.stdout.off("error", disconnected);
+    input.releaseLock();
     readDb?.close();
     readDb = null;
   }

@@ -11,14 +11,14 @@ export type Embed = (text: string) => Promise<Float32Array>;
 type Parent = Omit<MemoryHit, "score">;
 type Chunk = Parent & { source: string; spans: ChunkSpan[]; index: number };
 type Match = Chunk & { score: number };
-type Lookup = (target: Float32Array, depth: number) => Match[];
+type Lookup = (target: Float32Array, depth: number, context: number) => MemoryHit[];
 
 const HNSW_MIN_CHUNKS = 64;
 const SIMILARITY_THRESHOLD = 0.35;
 const CHUNK_OVERSAMPLING = 4;
 const model = process.env.BRAIN_VECTOR_MODEL || "Xenova/all-MiniLM-L6-v2";
 const BATCH_SIZE = 8;
-type Snapshot = { revision: string; settings: string; rows: Parent[]; lookup: Promise<Lookup> };
+type Snapshot = { revision: string; settings: string; lookup: Promise<Lookup> };
 const snapshots = new WeakMap<BrainDb, Map<SearchKind, Snapshot>>();
 type Encoder = {
   encode: Embed;
@@ -75,42 +75,65 @@ async function createLookup(chunks: Chunk[], vectors: Float32Array[]): Promise<L
       const { Index, MetricKind } = await import("usearch");
       const index = new Index(vectors[0].length, MetricKind.Cos);
       vectors.forEach((vector, i) => index.add(BigInt(i), vector));
-      return (target, depth) => {
-        const matches = index.search(target, Math.min(chunks.length, depth), 1);
-        return Array.from(matches.keys, (key, i) => ({
+      return (target, depth, context) => {
+        const matches = index.search(target, Math.min(chunks.length, depth * CHUNK_OVERSAMPLING), 1);
+        return mergeMatches(Array.from(matches.keys, (key, i) => ({
           ...chunks[Number(key)], score: 1 - matches.distances[i],
-        }));
+        })), depth, context);
       };
     } catch (error) {
       console.error(`HNSW unavailable; using exact cosine: ${String(error)}`);
     }
   }
-  return (target, depth) => {
-    // Rank distinct parents, retaining adjacent matches even for very long records.
-    const winners = new Map<string, Match>();
-    const scores = new Float64Array(chunks.length);
-    const top: Match[] = [];
-    for (let i = 0; i < chunks.length; i++) {
-      const score = scores[i] = cosineSimilarity(target, vectors[i]);
-      if (!(score >= SIMILARITY_THRESHOLD) || (top.length === depth && score <= top[depth - 1].score)) continue;
-      const chunk = chunks[i];
-      const prior = winners.get(chunk.id);
-      if (prior && prior.score >= score) continue;
-      if (prior) top.splice(top.indexOf(prior), 1);
-      const hit = { ...chunk, score };
-      const at = top.findIndex(other => other.score < score);
-      top.splice(at < 0 ? top.length : at, 0, hit);
-      winners.set(hit.id, hit);
-      if (top.length > depth) winners.delete(top.pop()!.id);
+  return (target, depth, context) => exactSearch(chunks, vectors, target, depth, context);
+}
+
+type Winner = { position: number; first: number; last: number; score: number };
+const compare = (a: Winner, b: Winner) => a.score - b.score || b.position - a.position;
+
+// The heap root is the weakest retained parent; earlier ties win.
+function retain(heap: Winner[], item: Winner, limit: number) {
+  if (heap.length < limit) {
+    let i = heap.length;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (compare(heap[parent], item) <= 0) break;
+      heap[i] = heap[parent];
+      i = parent;
     }
-    for (let i = 0; i < chunks.length; i++) {
-      const best = winners.get(chunks[i].id);
-      if (best && best.index !== chunks[i].index && scores[i] >= SIMILARITY_THRESHOLD) {
-        top.push({ ...chunks[i], score: scores[i] });
-      }
+    heap[i] = item;
+    return;
+  }
+  if (compare(item, heap[0]) <= 0) return;
+  let i = 0;
+  while (2 * i + 1 < limit) {
+    let child = 2 * i + 1;
+    if (child + 1 < limit && compare(heap[child + 1], heap[child]) < 0) child++;
+    if (compare(heap[child], item) >= 0) break;
+    heap[i] = heap[child];
+    i = child;
+  }
+  heap[i] = item;
+}
+
+function exactSearch(chunks: Chunk[], vectors: Float32Array[], target: Float32Array, depth: number, context: number) {
+  const heap: Winner[] = [];
+  // buildIndex emits each parent's chunks consecutively, in source order.
+  for (let i = 0; i < chunks.length;) {
+    const end = i + chunks[i].spans.length;
+    let first = 0;
+    let best: Winner | undefined;
+    for (; i < end; i++) {
+      const score = cosineSimilarity(target, vectors[i]);
+      const index = chunks[i].index;
+      if (!(score >= SIMILARITY_THRESHOLD)) first = index + 1;
+      else if (!best || score > best.score) best = { position: i, first, last: index, score };
+      else if (first === best.first) best.last = index;
     }
-    return top;
-  };
+    if (best) retain(heap, best, depth);
+  }
+  return heap.sort((a, b) => compare(b, a)).map(({ position, first, last, score }) =>
+    passage(chunks[position], score, first, last, context));
 }
 
 async function buildIndex(rows: Parent[], encoder: Encoder, ephemeral: boolean, rebuild: boolean): Promise<Lookup> {
@@ -154,7 +177,11 @@ async function buildIndex(rows: Parent[], encoder: Encoder, ephemeral: boolean, 
       }
       pending.clear();
     }
-    for (const [i, key] of keys.entries()) {
+    // Similar lengths reduce padding in each inference batch. Preserve index order via keys.
+    const order = chunks.map((chunk, i) => ({ i, tokens: chunk.spans[chunk.index].chunk_tokens }));
+    if (encoder.batch) order.sort((a, b) => a.tokens - b.tokens);
+    for (const { i } of order) {
+      const key = keys[i];
       if (pending.has(key) || await cached(key)) continue;
       pending.set(key, chunks[i].snippet);
       if (!encoder.batch || pending.size >= BATCH_SIZE) await flush();
@@ -170,9 +197,11 @@ async function buildIndex(rows: Parent[], encoder: Encoder, ephemeral: boolean, 
 async function getIndex(db: BrainDb, kind: SearchKind, embed?: Embed, rebuild = false): Promise<Lookup | undefined> {
   const count = Number(process.env.BRAIN_TRACE_WINDOW ?? -1);
   if (!Number.isSafeInteger(count) || count < -1) throw new Error("invalid BRAIN_TRACE_WINDOW");
-  const revision = JSON.stringify(db.query("SELECT data_version, total_changes() FROM pragma_data_version").get());
+  const revision = vectorRevision(db, kind, count);
   const settings = `${count}:${JSON.stringify(chunkSettings())}`;
-  const indexes = snapshots.get(db) ?? new Map<SearchKind, Snapshot>();
+  // Never publish snapshots of uncommitted rows: rollback can reuse a revision number.
+  const transactional = db.inTransaction;
+  const indexes = (!transactional && snapshots.get(db)) || new Map<SearchKind, Snapshot>();
   if (rebuild) indexes.clear();
   const cached = embed ? undefined : indexes.get(kind);
   if (cached?.settings === settings && cached.revision === revision) return cached.lookup;
@@ -181,20 +210,13 @@ async function getIndex(db: BrainDb, kind: SearchKind, embed?: Embed, rebuild = 
     if (!embed) indexes.delete(kind);
     return undefined;
   }
-  if (cached?.settings === settings && cached.rows.length === rows.length && rows.every((row, i) => {
-    const old = cached.rows[i];
-    return row.id === old.id && row.kind === old.kind && row.type === old.type &&
-      row.at === old.at && row.snippet === old.snippet;
-  })) {
-    cached.revision = revision;
-    return cached.lookup;
-  }
   // Injected test encoders have no model tokenizer.
   if (embed) return buildIndex(rows, {
     encode: embed, count: text => text.match(/\S+/g)?.length ?? 0, capacity: Infinity,
   }, true, false);
   const lookup = (encoder ??= loadEncoder()).then(codec => buildIndex(rows, codec, false, rebuild));
-  indexes.set(kind, { revision, settings, rows, lookup });
+  if (transactional) return lookup;
+  indexes.set(kind, { revision, settings, lookup });
   snapshots.set(db, indexes);
   try {
     return await lookup;
@@ -204,9 +226,27 @@ async function getIndex(db: BrainDb, kind: SearchKind, embed?: Embed, rebuild = 
   }
 }
 
+export function vectorRevision(db: BrainDb, kind: SearchKind, count: number): string {
+  const version = db.query("PRAGMA user_version").get() as { user_version: number };
+  if (version.user_version < 9) {
+    return JSON.stringify(db.query("SELECT data_version, total_changes() FROM pragma_data_version").get());
+  }
+  const rows = db.query("SELECT source, revision FROM vector_revision ORDER BY source").all() as
+    { source: string; revision: number }[];
+  return JSON.stringify(rows.filter(row =>
+    row.source === "trace" ? kind !== "engram" && count !== 0 : kind !== "trace"));
+}
+
 export async function indexVectors(db: BrainDb): Promise<void> {
   if (process.env.BRAIN_VECTORS === "off") throw new Error("Vector retrieval is disabled");
   await getIndex(db, "all", undefined, true);
+}
+
+function passage(chunk: Chunk, score: number, first: number, last: number, context: number): MemoryHit {
+  const { source, spans, index: _index, ...hit } = chunk;
+  const start = spans[Math.max(0, first - context)].start;
+  const end = spans[Math.min(spans.length - 1, last + context)].end;
+  return { ...hit, score, snippet: source.slice(start, end) };
 }
 
 export function mergeMatches(matches: Match[], depth: number, context: number): MemoryHit[] {
@@ -218,13 +258,11 @@ export function mergeMatches(matches: Match[], depth: number, context: number): 
     else if (groups.size < depth) groups.set(hit.id, { best: hit, indices: new Set([hit.index]) });
   }
   return Array.from(groups.values(), ({ best, indices }) => {
-    const { source, spans, index, ...hit } = best;
+    const { index } = best;
     let first = index, last = index;
     while (indices.has(first - 1)) first--;
     while (indices.has(last + 1)) last++;
-    const start = spans[Math.max(0, first - context)].start;
-    const end = spans[Math.min(spans.length - 1, last + context)].end;
-    return { ...hit, snippet: source.slice(start, end) };
+    return passage(best, best.score, first, last, context);
   });
 }
 
@@ -238,7 +276,7 @@ export async function vectorCandidates(
     const encode = embed ?? (await (encoder ??= loadEncoder())).encode;
     const context = Number(process.env.BRAIN_CHUNK_CONTEXT ?? 0);
     if (!Number.isSafeInteger(context) || context < 0) throw new Error("Invalid BRAIN_CHUNK_CONTEXT");
-    return mergeMatches(lookup(await encode(query), depth * CHUNK_OVERSAMPLING), depth, context);
+    return lookup(await encode(query), depth, context);
   } catch (error) {
     encoder = undefined;
     console.error(`Vector search unavailable; using full text: ${String(error)}`);

@@ -63,6 +63,10 @@ That merges `mcp.servers.brain` into `~/.config/opencode/opencode.json` (or
 It also serves the `brain://briefing` resource. `brain mcp-config` without `--write`
 prints the JSON entry instead.
 
+The stdio server accepts newline-delimited JSON-RPC requests up to 1 MiB each.
+Initialize once per connection. Oversized requests are discarded through the
+next newline, and the server continues processing subsequent requests.
+
 ### Other clients and automatic recall
 
 For any stdio MCP client, use command `bun` with arguments
@@ -130,8 +134,9 @@ Text stays local. Set `BRAIN_VECTOR_MODEL` to another compatible q8 feature extr
 model, `BRAIN_MODEL_CACHE` for model files, or `BRAIN_VECTORS=off` for lexical-only
 operation. Model failures fall back to full text with a stderr warning. The disposable
 `vectors.db` in `BRAIN_HOME` caches embeddings by model and content. For 64 or more records,
-Brain uses an in-memory USearch HNSW index with exact cosine fallback. MCP reuses it until
-the database changes. Cold indexing and rebuilding after writes can take time.
+Brain uses an in-memory USearch HNSW index with exact cosine fallback. MCP reuses it
+until the indexed source changes. On schema v9, unrelated writes no longer require
+reading every claim or trace to check freshness. Cold indexing can take time.
 
 Semantic coverage includes active claims and all captured history by default. Brain
 uses the embedding model's tokenizer to index overlapping passages and returns each
@@ -315,7 +320,7 @@ Set `BRAIN_HOME` to use a different directory (tests and scratch brains do this)
 
 ## Project status
 
-Schema v8 indexes incoming graph links and claim replacements. Writable opens back up older databases before migration.
+Schema v9 tracks changes to vector sources. Writable opens back up older databases before migration.
 
 Working and verified on live data: OpenCode import/ingest, FTS search, vault
 writes and reindex, manual engrams/threads/decisions, daemon + spool, rule and LLM

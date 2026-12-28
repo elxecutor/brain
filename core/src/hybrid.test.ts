@@ -5,7 +5,57 @@ import { join } from "node:path";
 import { openBrain } from "./db.js";
 import { hybridSearch } from "./hybrid.js";
 import { addEngram, setEngramStatus } from "./memory.js";
-import { vectorCandidates } from "./vector-index.js";
+import { vectorCandidates, vectorRevision } from "./vector-index.js";
+
+test("vector revisions track only committed changes in the selected sources", () => {
+  const home = mkdtempSync("/tmp/opencode/brain-revision-");
+  const writer = openBrain(home);
+  const reader = openBrain(home, { readonly: true });
+  try {
+    const { id } = addEngram(writer, { claim: "Maple" });
+    const revision = () => vectorRevision(reader, "all", -1);
+    const initial = revision();
+    const claims = vectorRevision(reader, "engram", -1);
+    writer.run("UPDATE engram SET confidence=0.5, claim=claim WHERE id=?", [id]);
+    writer.run("UPDATE schema_meta SET value=value");
+    expect(revision()).toBe(initial);
+    writer.exec("BEGIN; UPDATE trace SET user_text='changed'; ROLLBACK");
+    expect(revision()).toBe(initial);
+    writer.run("UPDATE trace SET user_text='changed'");
+    expect(revision()).not.toBe(initial);
+    expect(vectorRevision(reader, "engram", -1)).toBe(claims);
+    expect(vectorRevision(reader, "all", 0)).toBe(claims);
+    setEngramStatus(writer, id, "retracted");
+    expect(vectorRevision(reader, "engram", -1)).not.toBe(claims);
+  } finally {
+    reader.close();
+    writer.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("exact search retains the strongest parents and only contiguous matching passages", async () => {
+  const home = mkdtempSync("/tmp/opencode/brain-heap-");
+  const db = openBrain(home);
+  try {
+    const ids = Array.from({length: 15}, (_, i) => addEngram(db, { claim: `item${i}` }).id);
+    const winner = addEngram(db, { claim: "prefix " + "filler ".repeat(70) + "\n\nmiddle " +
+      "gap ".repeat(70) + "\n\nwinner" });
+    const embed = async (text: string) => {
+      if (text === "query" || text.includes("winner")) return new Float32Array([1, 0]);
+      if (text.includes("middle")) return new Float32Array([0, 1]);
+      const weight = Number(text.match(/^item(\d+)/)?.[1] ?? 1);
+      return new Float32Array([weight, 2]);
+    };
+    const hits = await vectorCandidates(db, "query", "engram", 3, embed);
+    expect(hits.map(hit => hit.id)).toEqual([winner.id, ids[14], ids[13]]);
+    expect(hits[0].snippet).toContain("winner");
+    expect(hits[0].snippet).not.toContain("prefix");
+  } finally {
+    db.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 
 test.skipIf(!process.env.BRAIN_MODEL_CACHE)("shared vector builds stay fresh across external writes", async () => {
   const home = mkdtempSync("/tmp/opencode/brain-freshness-");

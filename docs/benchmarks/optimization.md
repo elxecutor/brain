@@ -37,3 +37,23 @@ No GBrain hybrid comparison was performed. Run
   time for `Atlas` (limit 5, vectors off, 20 warmups and 200 requests) went
   from 4.68 to 3.74 ms for search and 5.02 to 4.24 ms for context versus
   `129fd51`. This excludes process startup and transport.
+
+## Schema v9 and hybrid follow-up
+
+With 5,000 synthetic claims sharing the same text, median warm vector lookup
+after an unrelated `UPDATE schema_meta SET value=value` fell from 21.34 ms
+at `8a08ca0` to 7.30 ms (31 searches for `car wheels`, limit 3, four logical
+CPUs). This isolates snapshot reuse; relevant writes still invalidate the index.
+
+LoCoMo, local MiniLM, CPUs 4–7, 1,533 questions, evidence in the top five:
+
+| Run | Complete | Any | First | Cold query | Wall | Peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Batch 8](v9-batch8.json) | 769 | 966 | 583 | 11.72 s | 166.89 s | 228.25 |
+| [Batch 4](v9-batch4.json) | 764 | 956 | 583 | 10.58 s | 146.79 s | 236.50 |
+
+Kept eight for higher observed recall. It recovered five of seven lost
+complete sets versus the 764 above, still two below the historical 771.
+These are single runs on tuning data; timing and approximate rankings can vary.
+The eight-item run preceded the transaction cache guard. Neither run measures
+answer quality or compares against GBrain hybrid.

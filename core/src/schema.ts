@@ -427,6 +427,24 @@ CREATE TRIGGER IF NOT EXISTS engram_au AFTER UPDATE ON engram BEGIN
 END;
 `;
 
+function trackVectorChanges(db: Database) {
+  db.exec(`CREATE TABLE vector_revision (source TEXT PRIMARY KEY, revision INTEGER NOT NULL);
+    INSERT INTO vector_revision VALUES ('engram',0), ('trace',0)`);
+  for (const [source, fields] of Object.entries({
+    engram: ["id", "claim", "created_at", "kind", "status"],
+    trace: ["id", "user_text", "assistant_text", "started_at", "kind"],
+  })) {
+    const changed = fields.map(field => `OLD.${field} IS NOT NEW.${field}`).join(" OR ");
+    for (const event of ["INSERT", "DELETE", "UPDATE"]) {
+      const condition = event === "UPDATE" ? `WHEN ${changed}` : "";
+      db.exec(`CREATE TRIGGER vector_${source}_${event} AFTER ${event} ON ${source}
+        ${condition} BEGIN
+          UPDATE vector_revision SET revision=revision+1 WHERE source='${source}';
+        END`);
+    }
+  }
+}
+
 export const migrations: Migration[] = [
   { version: 1, name: "trace and source", up: (db) => db.exec(V1) },
   { version: 2, name: "lossless trace columns", up: (db) => db.exec(V2) },
@@ -452,6 +470,7 @@ export const migrations: Migration[] = [
       CREATE INDEX entity_link_reverse ON entity_link(right_id, left_id, kind);
     `),
   },
+  { version: 9, name: "track vector source changes", up: trackVectorChanges },
 ];
 
 export const SCHEMA_VERSION = migrations[migrations.length - 1].version;

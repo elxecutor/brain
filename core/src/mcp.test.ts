@@ -4,6 +4,37 @@ import { join } from "node:path";
 
 const cli = join(import.meta.dir, "../../cli/src/main.ts");
 
+test("stdio rejects oversized frames once and recovers for initialization and ping", async () => {
+  const init = { jsonrpc: "2.0", method: "initialize", params: { protocolVersion: "2025-06-18" } };
+  const child = Bun.spawn([process.execPath, cli, "mcp"], { stdin: "pipe", stdout: "pipe" });
+  const output = new Response(child.stdout).text();
+  child.stdin.write("x".repeat(1024 * 1024 + 2048) + "\n");
+  for (const request of [
+    { ...init, id: 1, params: { protocolVersion: 42 } },
+    { ...init, id: 2 }, { ...init, id: 3 },
+    { jsonrpc: "2.0", id: "🌿", method: "ping" },
+  ]) child.stdin.write(JSON.stringify(request) + "\n");
+  await child.stdin.end();
+  const replies = (await output).trim().split("\n").map(line => JSON.parse(line));
+  expect(await child.exited).toBe(0);
+  expect(replies.map(reply => reply.error?.code ?? reply.id)).toEqual([-32600, -32602, 2, -32600, "🌿"]);
+  expect(replies[2].result.protocolVersion).toBe("2025-06-18");
+});
+
+test("stdio exits cleanly on SIGTERM while waiting for another frame", async () => {
+  const child = Bun.spawn([process.execPath, cli, "mcp"], { stdin: "pipe", stdout: "pipe" });
+  try {
+    child.stdin.write('{"jsonrpc":"2.0","id":1,"method":"ping"}\n');
+    await child.stdin.flush();
+    const reply = await child.stdout.getReader().read();
+    expect(JSON.parse(new TextDecoder().decode(reply.value)).id).toBe(1);
+    child.kill("SIGTERM");
+    expect(await child.exited).toBe(0);
+  } finally {
+    if (child.exitCode === null) child.kill("SIGKILL");
+  }
+});
+
 test("MCP rejects malformed frames, ignores notification writes and keeps serving", async () => {
   const home = mkdtempSync("/tmp/opencode/brain-mcp-frames-");
   try {
