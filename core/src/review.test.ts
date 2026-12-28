@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
-import { join } from "node:path";
 import { openBrain } from "./db.js";
 import { addEngram, setEngramStatus } from "./memory.js";
 import { reviewQueue } from "./review.js";

@@ -1,5 +1,3 @@
-import { CONFIG } from "../config.js";
-
 export interface WorkspaceEntry {
   memoryId: string;
   content: string;

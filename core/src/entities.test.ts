@@ -189,6 +189,7 @@ test("CLI exposes entity add, list, show, merge, unmerge, link, and scan", () =>
 
     const engram = JSON.parse(run("add", "User is building PayProof", "--kind", "fact", "--json"));
     const project = JSON.parse(run("entity", "add", "PayProof", "--type", "project", "--json"));
+    expect(project.id).toBeTruthy();
     run("entity", "link", "payproof", engram.id, "--as", "object");
     expect(JSON.parse(run("entity", "show", "PayProof", "--json")).engrams[0].id).toBe(engram.id);
 

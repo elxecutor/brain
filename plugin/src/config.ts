@@ -50,12 +50,6 @@ interface HumanMemoryModelConfig {
   };
 }
 
-interface BackgroundProcessingConfig {
-  enabled: boolean;
-  maxQueueSize: number;
-  taskTimeoutMs: number;
-}
-
 interface SynthesisConfig {
   enabled: boolean;
   maxSynthesizedFacts: number;
@@ -65,11 +59,6 @@ interface SynthesisConfig {
   apiKey?: string;
   temperature?: number;
   prompt?: string;
-}
-
-interface HebbianLearningConfig {
-  enabled: boolean;
-  coActivationDelta: number;
 }
 
 interface HippocampusConfig {
@@ -114,13 +103,10 @@ export interface PluginConfig {
   showErrorToasts: boolean;
   defaultLinkType: string;
   maxTraversalDepth: number;
-  autoLinkEnabled: boolean;
   autoLinkMaxConnections: number;
   autoLinkSimilarityThreshold: number;
   humanMemoryModel: HumanMemoryModelConfig;
-  backgroundProcessing: BackgroundProcessingConfig;
   synthesis: SynthesisConfig;
-  hebbianLearning: HebbianLearningConfig;
   hippocampus: HippocampusConfig;
   compaction: CompactionConfig;
   chatMessage: ChatMessageConfig;
@@ -147,7 +133,6 @@ const DEFAULTS: PluginConfig = {
   showErrorToasts: true,
   defaultLinkType: "related",
   maxTraversalDepth: 3,
-  autoLinkEnabled: true,
   autoLinkMaxConnections: 3,
   autoLinkSimilarityThreshold: 0.5,
   humanMemoryModel: {
@@ -165,20 +150,11 @@ const DEFAULTS: PluginConfig = {
       intervalHours: 24,
     },
   },
-  backgroundProcessing: {
-    enabled: true,
-    maxQueueSize: 50,
-    taskTimeoutMs: 30000,
-  },
   synthesis: {
     enabled: false,
     maxSynthesizedFacts: 3,
     temperature: 0.5,
     prompt: "Synthesize the following related pieces of information into a concise, coherent summary. Capture the key insights and relationships.",
-  },
-  hebbianLearning: {
-    enabled: true,
-    coActivationDelta: 0.05,
   },
   hippocampus: {
     enabled: false,
@@ -256,7 +232,6 @@ function buildConfig(fileConfig: Partial<PluginConfig>): PluginConfig {
     showErrorToasts: fileConfig.showErrorToasts ?? DEFAULTS.showErrorToasts,
     defaultLinkType: fileConfig.defaultLinkType ?? DEFAULTS.defaultLinkType,
     maxTraversalDepth: fileConfig.maxTraversalDepth ?? DEFAULTS.maxTraversalDepth,
-    autoLinkEnabled: fileConfig.autoLinkEnabled ?? DEFAULTS.autoLinkEnabled,
     autoLinkMaxConnections: fileConfig.autoLinkMaxConnections ?? DEFAULTS.autoLinkMaxConnections,
     autoLinkSimilarityThreshold: fileConfig.autoLinkSimilarityThreshold ?? DEFAULTS.autoLinkSimilarityThreshold,
     humanMemoryModel: {
@@ -285,11 +260,6 @@ function buildConfig(fileConfig: Partial<PluginConfig>): PluginConfig {
           DEFAULTS.humanMemoryModel.consolidation.intervalHours,
       },
     },
-    backgroundProcessing: {
-      enabled: fileConfig.backgroundProcessing?.enabled ?? DEFAULTS.backgroundProcessing.enabled,
-      maxQueueSize: fileConfig.backgroundProcessing?.maxQueueSize ?? DEFAULTS.backgroundProcessing.maxQueueSize,
-      taskTimeoutMs: fileConfig.backgroundProcessing?.taskTimeoutMs ?? DEFAULTS.backgroundProcessing.taskTimeoutMs,
-    },
     synthesis: {
       enabled: fileConfig.synthesis?.enabled ?? DEFAULTS.synthesis.enabled,
       maxSynthesizedFacts: fileConfig.synthesis?.maxSynthesizedFacts ?? DEFAULTS.synthesis.maxSynthesizedFacts,
@@ -299,10 +269,6 @@ function buildConfig(fileConfig: Partial<PluginConfig>): PluginConfig {
       apiKey: fileConfig.synthesis?.apiKey ?? DEFAULTS.synthesis.apiKey,
       temperature: fileConfig.synthesis?.temperature ?? DEFAULTS.synthesis.temperature,
       prompt: fileConfig.synthesis?.prompt ?? DEFAULTS.synthesis.prompt,
-    },
-    hebbianLearning: {
-      enabled: fileConfig.hebbianLearning?.enabled ?? DEFAULTS.hebbianLearning.enabled,
-      coActivationDelta: fileConfig.hebbianLearning?.coActivationDelta ?? DEFAULTS.hebbianLearning.coActivationDelta,
     },
     hippocampus: {
       enabled: fileConfig.hippocampus?.enabled ?? DEFAULTS.hippocampus.enabled,

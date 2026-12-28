@@ -16,8 +16,6 @@ async function brainPlugin(input: PluginInput): ReturnType<PluginModule["server"
     log(`embedding warmup error: ${err}`);
   });
 
-  log(`background processing: ${CONFIG.backgroundProcessing.enabled ? "enabled" : "disabled"}`);
-
   if (CONFIG.humanMemoryModel.enabled) {
     log(
       `consolidation interval: ${CONFIG.humanMemoryModel.consolidation.intervalHours}h (manual: node scripts/consolidate.mjs)`,

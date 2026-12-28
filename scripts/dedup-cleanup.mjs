@@ -6,7 +6,7 @@ const BRAIN_DIR = join(homedir(), ".brain");
 const PLUGIN_DIR = join(BRAIN_DIR, "plugin");
 
 async function main() {
-  const { CONFIG, initConfig } = await import(join(PLUGIN_DIR, "dist/config.js"));
+  const { initConfig } = await import(join(PLUGIN_DIR, "dist/config.js"));
   const { shardManager } = await import(join(PLUGIN_DIR, "dist/storage/shard-manager.js"));
   const { getDatabase } = await import(join(PLUGIN_DIR, "dist/storage/db.js"));
   const { getAllMemories, deleteMemoryById, addLink, getLinkedMemories } = await import(join(PLUGIN_DIR, "dist/storage/memories.js"));
@@ -50,7 +50,7 @@ async function main() {
           }
         }
         await deleteVector(mem.id, shard);
-        deleteMemoryById(db, shard.id, mem.id, shard.dbPath);
+        deleteMemoryById(db, shard.id, mem.id);
         console.log(`  REMOVED ${mem.id.slice(0, 24)} "${mem.content.slice(0, 60)}"`);
         removed++;
       } else {

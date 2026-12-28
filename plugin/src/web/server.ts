@@ -141,7 +141,7 @@ export function startWebServer(): void {
           return;
         }
         found.db.prepare(`DELETE FROM links WHERE source_id = ? OR target_id = ?`).run(id, id);
-        deleteMemoryById(found.db, found.shard.id, id, found.shard.dbPath);
+        deleteMemoryById(found.db, found.shard.id, id);
         await deleteVector(id, found.shard);
         writeJson(res, 200, { deleted: id });
         return;
@@ -164,7 +164,7 @@ export function startWebServer(): void {
             continue;
           }
           found.db.prepare(`DELETE FROM links WHERE source_id = ? OR target_id = ?`).run(id, id);
-          deleteMemoryById(found.db, found.shard.id, id, found.shard.dbPath);
+          deleteMemoryById(found.db, found.shard.id, id);
           await deleteVector(id, found.shard);
           deleted.push(id);
         }

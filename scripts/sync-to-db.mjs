@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { readFileSync, existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { join, relative, extname, dirname } from "node:path";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative, extname } from "node:path";
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 
@@ -25,7 +25,6 @@ async function main() {
 
   for (const file of files) {
     try {
-      const contentHash = createHash("sha256").update(file.content).digest("hex");
       const containerTag = `${CONFIG.containerTagPrefix}_project_${createHash("sha256").update(file.relPath).digest("hex").slice(0, 16)}`;
       const { scope, hash } = extractScope(containerTag);
       const shard = shardManager.getWriteShard(scope, hash);

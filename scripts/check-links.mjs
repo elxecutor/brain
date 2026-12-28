@@ -1,7 +1,7 @@
 import { join } from "path";
 import { homedir } from "os";
 
-const { CONFIG, initConfig } = await import(join(homedir(), ".brain/plugin/dist/config.js"));
+const { initConfig } = await import(join(homedir(), ".brain/plugin/dist/config.js"));
 initConfig(join(homedir(), ".brain"));
 
 const { shardManager } = await import(join(homedir(), ".brain/plugin/dist/storage/shard-manager.js"));

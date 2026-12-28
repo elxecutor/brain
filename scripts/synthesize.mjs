@@ -24,9 +24,8 @@ function buildMessages(contents, prompt) {
 }
 
 export async function synthesizeCluster(contents, synthesisConfig) {
-  const { provider, model, apiUrl, apiKey, temperature, prompt } = synthesisConfig;
+  const { model, apiUrl, apiKey, temperature, prompt } = synthesisConfig;
 
-  const effectiveProvider = provider || "openai";
   const effectiveModel = model || "gpt-4o-mini";
   const effectiveApiUrl = (apiUrl || "https://api.openai.com/v1").replace(/\/+$/, "");
   const effectiveApiKey = apiKey || process.env.OPENCODE_API_KEY;

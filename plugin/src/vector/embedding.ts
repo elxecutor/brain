@@ -112,9 +112,6 @@ class EmbeddingService {
     return new Float32Array(data.data[0].embedding);
   }
 
-  clearCache(): void {
-    this.cache.clear();
-  }
 }
 
 export const embeddingService = new EmbeddingService();

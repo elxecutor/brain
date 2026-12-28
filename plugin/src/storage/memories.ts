@@ -97,18 +97,10 @@ export function addMemory(db: Database, shard: Shard, mem: MemoryRecord): void {
   shardManager.recordMemoryLocation(mem.id, shard.dbPath);
 }
 
-export function deleteMemoryById(db: Database, shardId: number, id: string, _shardDbPath: string): void {
+export function deleteMemoryById(db: Database, shardId: number, id: string): void {
   db.prepare(`DELETE FROM memories WHERE id = ?`).run(id);
   shardManager.decrementCount(shardId);
   shardManager.removeMemoryLocation(id);
-}
-
-export function updateMemoryStability(db: Database, memoryId: string, newStability: number): void {
-  db.prepare(`UPDATE memories SET stability = ?, last_accessed_at = ? WHERE id = ?`).run(
-    newStability,
-    Date.now(),
-    memoryId,
-  );
 }
 
 export function strengthenLink(
@@ -123,28 +115,10 @@ export function strengthenLink(
   ).run(delta, sourceId, targetId, linkType);
 }
 
-export function listMemories(db: Database, containerTag: string, limit: number): MemoryRecord[] {
-  const rows = db
-    .prepare(
-      containerTag === ""
-        ? `SELECT * FROM memories ORDER BY created_at DESC LIMIT ?`
-        : `SELECT * FROM memories WHERE container_tag = ? ORDER BY created_at DESC LIMIT ?`,
-    )
-    .all(...(containerTag === "" ? [limit] : [containerTag, limit])) as Record<string, unknown>[];
-  return rows.map(rowToMemory);
-}
-
 export function getAllMemories(db: Database): MemoryRecord[] {
   return (db.prepare(`SELECT * FROM memories ORDER BY created_at DESC`).all() as Record<string, unknown>[]).map(
     rowToMemory,
   );
-}
-
-export function searchMemoriesBySessionId(db: Database, sessionID: string): MemoryRecord[] {
-  const rows = db
-    .prepare(`SELECT * FROM memories WHERE metadata LIKE ? ORDER BY created_at DESC`)
-    .all(`%"sessionID":"${sessionID}"%`) as Record<string, unknown>[];
-  return rows.map(rowToMemory);
 }
 
 export interface Link {

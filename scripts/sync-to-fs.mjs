@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { writeFileSync, mkdirSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { join } from "node:path";
 import { homedir } from "node:os";
 
 const BRAIN_DIR = join(homedir(), ".brain");
@@ -8,7 +8,7 @@ const PLUGIN_DIR = join(BRAIN_DIR, "plugin");
 const OUTPUT_DIR = join(BRAIN_DIR, "_synced");
 
 async function main() {
-  const { CONFIG, initConfig } = await import(join(PLUGIN_DIR, "dist/config.js"));
+  const { initConfig } = await import(join(PLUGIN_DIR, "dist/config.js"));
   const { shardManager } = await import(join(PLUGIN_DIR, "dist/storage/shard-manager.js"));
   const { getDatabase } = await import(join(PLUGIN_DIR, "dist/storage/db.js"));
   const { getAllMemories } = await import(join(PLUGIN_DIR, "dist/storage/memories.js"));

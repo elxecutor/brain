@@ -234,7 +234,7 @@ function shutdown(reason: string): void {
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 
-const server = Bun.serve({
+Bun.serve({
   unix: socket,
   idleTimeout: 120,
   async fetch(req) {

@@ -261,6 +261,7 @@ test("CLI exposes manual memory commands and a dependency briefing", () => {
     const focus = JSON.parse(
       run("thread", "new", "Focus thread", "--goal", "ship", "--next", "write tests", "--json"),
     );
+    expect(focus.thread.slug).toBe("focus-thread");
     run("thread", "link", "focus-thread", "depends_on", base.thread.id);
     run("thread", "set", "focus-thread", "--status", "blocked", "--reason", "needs base");
 
