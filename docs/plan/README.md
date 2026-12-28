@@ -1,5 +1,8 @@
 # brain — design plan
 
+OpenCode now connects through MCP. References to the former plugin in earlier
+plans and reviews are historical. See the [current setup](../../README.md#give-the-memory-to-opencode).
+
 Status: **implemented through phase 1 and most of phase 3** as of 2026-12-09. The design is
 still the source of truth for what and why; see
 [11-capture-status.md](11-capture-status.md) for the live state, verified limits, and the

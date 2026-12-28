@@ -100,7 +100,7 @@ test("aliases, backlinks, corrections and historical lookups", async () => {
   }
 });
 
-test("opt-in prompt hooks return cited claims and isolate sessions", () => {
+test("Claude prompt hook returns cited claims", () => {
   const home = mkdtempSync("/tmp/opencode/brain-hooks-");
   const db = openBrain(home);
   try {
@@ -110,17 +110,6 @@ test("opt-in prompt hooks return cited claims and isolate sessions", () => {
       env, stdin: Buffer.from(JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "Maple" })),
     });
     expect(JSON.parse(claude.stdout.toString()).hookSpecificOutput.additionalContext).toContain(item.evidence[0]);
-    const result = Bun.spawnSync([process.execPath, "-e", `
-      import adapter from "./adapters/opencode.ts";
-      const hooks = await adapter();
-      await hooks["chat.message"]({sessionID:"a"}, {parts:[{type:"text", text:"Maple"}]});
-      for (const sessionID of ["b","a","a"]) {
-        const output = {system:[]};
-        await hooks["experimental.chat.system.transform"]({sessionID}, output);
-        console.log(output.system.length);
-      }
-    `], { env, cwd: join(import.meta.dir, "../..") });
-    expect(result.stdout.toString().trim()).toBe("0\n1\n0");
   } finally {
     db.close();
     rmSync(home, { recursive: true, force: true });

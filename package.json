@@ -10,7 +10,6 @@
   },
   "dependencies": {
     "@huggingface/transformers": "4.2.0",
-    "@opencode/plugin": "2.6.7",
     "jose": "6",
     "usearch": "2.21.4"
   }

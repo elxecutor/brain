@@ -73,20 +73,16 @@ For any stdio MCP client, use command `bun` with arguments
 `["/absolute/path/to/brain/cli/src/main.ts", "mcp"]`. Pass `query` to `memory_context`
 for cited claims across threads alongside the briefing.
 
-Optional prompt hooks read the same database. They expose retrieved text to the client
-and its model. Use a separate `BRAIN_HOME` for each trust boundary.
+OpenCode connects through MCP. Remove any old Brain entries from your plugins list.
 
-- OpenCode 2: add `/absolute/path/to/brain/adapters/opencode-v2` to the `plugins`
-  array. The context hook adds cited claims to the outgoing model request.
-  `adapters/opencode.ts` is for legacy clients only.
-- Claude Code: register `bun /absolute/path/to/brain/adapters/claude.ts` as a
-  `UserPromptSubmit` command hook. It reads the event on stdin and emits `additionalContext`.
+Claude Code users can optionally register `bun /absolute/path/to/brain/adapters/claude.ts`
+as a `UserPromptSubmit` command hook. It sends cited active claims to the model without
+saving prompts. Use a separate `BRAIN_HOME` for each trust boundary.
 
-Hooks only recall active claims. They do not save prompts or start background services.
 Run `bun scripts/recall-eval.ts` for a six-query synthetic smoke test. Compare with
 `BRAIN_VECTORS=off bun scripts/recall-eval.ts` or enable `BRAIN_RERANK=on`.
 Each run uses an isolated database and prints rank, stale hits and per-query latency.
-`bun scripts/client-smoke.ts` runs both installed clients with a temporary home and
+`bun scripts/client-smoke.ts` runs Claude Code with a temporary home and
 a loopback model stub. Set `CLAUDE_BIN` to override the `claude` executable.
 
 ## Import OpenCode history
@@ -329,8 +325,8 @@ contradiction resolution, manual entities with aliases and reversible merges, MC
 systemd unit generation, drift canary, and backups.
 
 Not implemented yet: automatic entity creation at bank time and soft-match candidates,
-automatic core demotion, fuzzy consolidation, encrypted `age` export, and the OpenCode
-plugin capture spike (deferred until it can run in a sandbox). See [`docs/plan/07-roadmap.md`](docs/plan/07-roadmap.md) for the
+automatic core demotion, fuzzy consolidation and encrypted `age` export.
+See [`docs/plan/07-roadmap.md`](docs/plan/07-roadmap.md) for the
 phase-by-phase state.
 
 ## Contributing and support

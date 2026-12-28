@@ -33,9 +33,8 @@ BRAIN_VECTORS=off bun run brain search Atlas
 | --- | --- | --- |
 | Storage, extraction and retrieval | `core/src/` | `bun test core` |
 | CLI, daemon and MCP | `cli/src/` | `bun test core/src/daemon.test.ts core/src/mcp.test.ts` |
-| Client hooks | `adapters/` | `bun scripts/client-smoke.ts` with both clients installed |
+| Claude Code hook | `adapters/` | `bun scripts/client-smoke.ts` with Claude Code installed |
 | Retrieval evaluation | `scripts/benchmark*` | [Benchmark methodology](docs/benchmarks/method.md) |
-| Original OpenCode plugin | `plugin/` | [Plugin workflow](#legacy-plugin) |
 
 Keep core tests beside the implementation in `*.test.ts`. Cover the behavior
 before changing it, including failure cases. Use temporary homes and deterministic
@@ -54,21 +53,6 @@ test uses `BRAIN_TEST_POSTGRES_URL`. Use a dedicated test database and report sk
 
 See [AGENTS.md](AGENTS.md) for repository conventions and the
 [design notes](docs/plan/) for the reasoning behind them.
-
-## Legacy plugin
-
-Only changes to `plugin/` require this separate npm workflow. Use a recent
-Node.js 22 release (22.24 was tested). Build first because the Vitest suite in
-`scripts/` imports compiled files from `plugin/dist/`.
-
-```sh
-cd plugin
-npm ci
-npm run build
-npm run typecheck
-npm test
-npm run lint
-```
 
 ## Pull requests
 

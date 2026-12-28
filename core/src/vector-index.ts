@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { cosineSimilarity } from "../../plugin/src/text/cosine.js";
+import { cosineSimilarity } from "./cosine.js";
 import { brainHome, type BrainDb } from "./db.js";
 import { digest } from "./ids.js";
 import { retrievalStore } from "./retrieval-store.js";

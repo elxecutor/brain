@@ -1,11 +1,7 @@
 # Private directory - sensitive data
 private/
 
-# Plugin build artifacts
-plugin/node_modules/
-plugin/dist/
-
-# Plugin storage (auto-generated SQLite vector database)
+# Local data
 data/
 
 # Workspace dependencies and local databases
