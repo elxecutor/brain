@@ -4,6 +4,28 @@ import { join } from "node:path";
 
 const cli = join(import.meta.dir, "../../cli/src/main.ts");
 
+test("MCP routes memory_add through the running daemon", () => {
+  const home = mkdtempSync("/tmp/opencode/brain-daemon-mcp-");
+  try {
+    expect(run(home, "init").exitCode).toBe(0);
+    expect(run(home, "start").exitCode).toBe(0);
+    const request = {
+      jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name: "memory_add", arguments: { claim: "Project color is blue" } },
+    };
+    const child = Bun.spawnSync({
+      cmd: [process.execPath, cli, "mcp"],
+      env: { ...process.env, BRAIN_HOME: home },
+      stdin: Buffer.from(JSON.stringify(request) + "\n"),
+    });
+    expect(child.exitCode).toBe(0);
+    expect(JSON.parse(child.stdout.toString()).result.content[0].text).toMatch(/^created \S+ \(daemon\)$/);
+  } finally {
+    run(home, "stop");
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 function run(home: string, ...args: string[]) {
   return Bun.spawnSync({
     cmd: [process.execPath, cli, ...args],
