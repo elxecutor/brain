@@ -154,13 +154,37 @@ export function stats(db: BrainDb, sizeBytes: number, version: string): StatsRep
   };
 }
 
+const functionWords = new Set([
+  "a an the what which where when who whom how whose why",
+  "did does do is are was were have has had be been being would should could can will",
+  "of to for in at on from with about as by and or if that this these those",
+  "it its their his her he she they them you your my i me",
+].join(" ").split(" "));
+
+function prefix(term: string): string {
+  if (!/^[a-z]{4,}$/.test(term)) return term;
+  return term.replace(/^([a-z]{3,})ies$/, "$1")
+    .replace(/^([a-z]{3,}?)(?:ing|ed|es|s)$/, "$1")
+    .replace(/^([a-z]{4,})e$/, "$1");
+}
+
+export function contentTerms(query: string): string[] {
+  const tokens = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const content = tokens.filter(word => !functionWords.has(word));
+  return [...new Set((content.length ? content : tokens).map(prefix))];
+}
+
 export function ftsMatchExpression(query: string, partial = false): string {
+  if (partial) {
+    return contentTerms(query).map(term => `"${term}"${/^[a-z]{3,}$/.test(term) ? "*" : ""}`)
+      .join(" OR ") || '""';
+  }
   const terms = query
     .split(/\s+/)
     .map((term) => term.trim())
     .filter(Boolean)
     .map((term) => `"${term.replace(/"/g, '""')}"`);
-  return terms.length === 0 ? '""' : terms.join(partial ? " OR " : " AND ");
+  return terms.length === 0 ? '""' : terms.join(" AND ");
 }
 
 const SNIPPET = "snippet(trace_fts, %d, '[', ']', '…', 12)";
@@ -180,7 +204,7 @@ export function searchTraces(
          FROM trace_fts
          JOIN trace t ON t.rowid = trace_fts.rowid
         WHERE trace_fts MATCH ?
-        ORDER BY rank
+        ORDER BY rank, t.started_at DESC, t.rowid DESC
         LIMIT ?`,
     )
     .all(ftsMatchExpression(query, partial), limit) as Array<{

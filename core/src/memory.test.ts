@@ -252,7 +252,7 @@ test("CLI exposes manual memory commands and a dependency briefing", () => {
     return result.stdout.toString();
   };
   try {
-    expect(run("init")).toContain("v6");
+    expect(run("init")).toContain(`v${SCHEMA_VERSION}`);
 
     const base = JSON.parse(run("thread", "new", "Base thread", "--goal", "foundation", "--json"));
     const engram = JSON.parse(run("add", "Manual claim", "--kind", "fact", "--thread", "base-thread", "--json"));
@@ -297,7 +297,7 @@ test("CLI exposes manual memory commands and a dependency briefing", () => {
 
     const listed = JSON.parse(run("decision", "list", "--thread", "focus-thread", "--json"));
     expect(listed).toHaveLength(1);
-    expect(JSON.parse(run("stats", "--json")).schemaVersion).toBe("6");
+    expect(JSON.parse(run("stats", "--json")).schemaVersion).toBe(String(SCHEMA_VERSION));
 
     expect(existsSync(join(home, "vault", "threads", "focus-thread.md"))).toBe(true);
     expect(existsSync(join(home, "vault", "threads", "base-thread.md"))).toBe(true);
@@ -343,7 +343,7 @@ test("v6 adds the knowledge schema without touching traces", () => {
 
     const db = openBrain(home);
     expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: SCHEMA_VERSION });
-    expect(SCHEMA_VERSION).toBe(6);
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(6);
     expect(db.query("SELECT COUNT(*) AS n FROM trace").get()).toEqual({ n: 1 });
     for (const table of [
       "entity",

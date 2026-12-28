@@ -29,6 +29,43 @@ test("ranking feedback changes order without mutating memories", async () => {
   }
 });
 
+test("aliases match active subject and object references exactly once", async () => {
+  const home = mkdtempSync("/tmp/opencode/brain-alias-");
+  const db = openBrain(home);
+  try {
+    const entity = createEntity(db, { canonicalName: "Sample Group", type: "project" });
+    addEntityAlias(db, entity.id, "Équipe Verte");
+    const object = addEngram(db, { claim: "New assignment", objectId: entity.id });
+    const both = addEngram(db, { claim: "Owns itself", objectId: entity.id, subjectId: entity.id });
+    const stale = addEngram(db, { claim: "Old assignment", objectId: entity.id });
+    setEngramStatus(db, stale.id, "retracted");
+    const hits = await hybridSearch(db, "ÉQUIPE   VERTE", { kind: "engram", embed });
+    expect(hits.map(hit => hit.id).sort()).toEqual([object.id, both.id].sort());
+  } finally {
+    db.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("partial matches favor broader coverage and newer equal-ranked records", async () => {
+  const home = mkdtempSync("/tmp/opencode/brain-partial-");
+  const db = openBrain(home);
+  try {
+    const options = { kind: "engram" as const, embed };
+    const old = addEngram(db, { claim: "Orchid owner is Liam" });
+    const latest = addEngram(db, { claim: "Orchid owner is Mary" });
+    db.run("UPDATE engram SET created_at=100 WHERE id=?", [old.id]);
+    expect((await hybridSearch(db, "Orchid owner", options))[0].id).toBe(latest.id);
+    const report = addEngram(db, { claim: "Garden reports describe an orchid" });
+    const hits = await hybridSearch(db, "Where did the gardeners report orchids?", options);
+    expect(hits[0].id).toBe(report.id);
+    expect(await hybridSearch(db, "Does the unknown_identifier_555 exist?", options)).toEqual([]);
+  } finally {
+    db.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("aliases, backlinks, corrections and historical lookups", async () => {
   const home = mkdtempSync("/tmp/opencode/brain-edges-");
   const db = openBrain(home);

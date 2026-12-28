@@ -15,12 +15,12 @@ export interface MemoryHit {
 }
 
 export function searchEngrams(db: BrainDb, query: string, limit = 10, partial = false): MemoryHit[] {
-  return db.prepare(
+  return db.query(
     `SELECT 'engram' AS type, e.id, e.kind, e.claim AS snippet, e.created_at AS at, bm25(engram_fts) AS score
        FROM engram_fts
        JOIN engram e ON e.rowid = engram_fts.rowid
       WHERE engram_fts MATCH ? AND e.status = 'active'
-      ORDER BY rank
+      ORDER BY rank, e.created_at DESC, e.rowid DESC
       LIMIT ?`,
   ).all(ftsMatchExpression(query, partial), limit) as MemoryHit[];
 }

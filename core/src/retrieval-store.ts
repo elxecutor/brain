@@ -1,4 +1,5 @@
 import { SQL } from "bun";
+import { existsSync } from "node:fs";
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { brainHome } from "./db.js";
@@ -78,7 +79,8 @@ export async function recordFeedback(id: string, useful: boolean) {
   }
 }
 
-export async function loadFeedback() {
+export async function loadFeedback(): Promise<Feedback> {
+  if (!process.env.BRAIN_POSTGRES_URL && !existsSync(join(brainHome(), "feedback.db"))) return new Map();
   const store = await retrievalStore();
   try {
     return await store.votes();

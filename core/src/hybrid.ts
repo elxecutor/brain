@@ -3,16 +3,20 @@ import { loadFeedback, type Feedback } from "./retrieval-store.js";
 import { vectorCandidates, type Embed } from "./vector-index.js";
 import { searchMemory, type MemoryHit, type SearchKind } from "./search.js";
 import { resolveHits } from "./relations.js";
-import { ftsMatchExpression } from "./trace.js";
+import { contentTerms, ftsMatchExpression } from "./trace.js";
 import { rerank } from "./rerank.js";
+import { normalizeEntity } from "./entities.js";
 
 export { indexVectors } from "./vector-index.js";
 
 const CANDIDATE_MULTIPLIER = 3;
 const RRF_OFFSET = 60;
+const FIRST_RANK_SCORE = 1 / (RRF_OFFSET + 1);
+const VECTOR_WEIGHT = 0.45;
 const FEEDBACK_HALF_LIFE_MS = 24 * 60 * 60 * 1000;
 const USEFUL_BOOST = 0.25;
 const IRRELEVANT_PENALTY = -0.5;
+const COVERAGE_WEIGHT = 0.45;
 
 type Candidate = Omit<MemoryHit, "score">;
 
@@ -27,6 +31,13 @@ function textCandidates(db: BrainDb, query: string, kind: SearchKind, depth: num
   let matches = searchMemory(db, query, { kind, limit: depth });
   if (!matches.length && /\s/.test(query.trim())) {
     matches = searchMemory(db, query, { kind, limit: depth, partial: true });
+    const terms = contentTerms(query);
+    for (const hit of matches) {
+      const words = hit.snippet.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+      const coverage = terms.filter(term => words.some(word => word.startsWith(term))).length;
+      hit.score *= 1 + coverage * COVERAGE_WEIGHT;
+    }
+    matches.sort((a, b) => a.score - b.score);
   }
   if (!["all", "trace", "engram"].includes(kind)) throw new Error("invalid search kind");
   if (kind === "trace") return [matches];
@@ -35,24 +46,40 @@ function textCandidates(db: BrainDb, query: string, kind: SearchKind, depth: num
       FROM engram_fts JOIN engram e ON e.rowid=engram_fts.rowid
       WHERE engram_fts MATCH ? AND e.superseded_by IS NOT NULL
       ORDER BY rank LIMIT ?`).all(ftsMatchExpression(query), depth) as Candidate[];
-  const aliases = db.query(`SELECT DISTINCT 'engram' AS type, e.id, e.kind, e.claim AS snippet, e.created_at AS at
-      FROM entity n JOIN engram e ON n.id=e.subject_id OR n.id=e.object_id
-      WHERE n.status='active' AND e.status='active' AND
-      (lower(n.canonical_name)=lower(?) OR EXISTS (SELECT 1 FROM entity_alias a
-      WHERE a.entity_id=n.id AND lower(a.alias)=lower(?))) ORDER BY at DESC LIMIT ?`)
-    .all(query.trim(), query.trim(), depth) as Candidate[];
+  const name = normalizeEntity(query);
+  const aliases = db.query(`WITH names AS MATERIALIZED (
+      SELECT id FROM entity WHERE status='active' AND normalized=?
+      UNION SELECT a.entity_id FROM entity_alias a JOIN entity n ON n.id=a.entity_id
+      WHERE n.status='active' AND a.normalized=?
+    ), linked AS (
+      SELECT e.rowid AS ref FROM names n CROSS JOIN engram e
+      WHERE e.subject_id=n.id AND e.status='active'
+      UNION
+      SELECT e.rowid AS ref FROM names n CROSS JOIN engram e
+      WHERE e.object_id=n.id AND e.status='active'
+    )
+    SELECT 'engram' AS type, e.id, e.kind, e.claim AS snippet, e.created_at AS at
+    FROM linked CROSS JOIN engram e WHERE e.rowid=linked.ref
+    ORDER BY at DESC, e.rowid DESC LIMIT ?`).all(name, name, depth) as Candidate[];
   return [matches, superseded, aliases];
 }
 
-function fuseRanks(lists: Candidate[][]): MemoryHit[] {
+function fuseRanks(lists: Candidate[][], vectors: MemoryHit[]): MemoryHit[] {
   const ranked = new Map<string, MemoryHit>();
   for (const list of lists) {
     list.forEach((hit, index) => {
       const rank = index + 1;
-      const score = (ranked.get(hit.id)?.score ?? 0) + 1 / (RRF_OFFSET + rank);
+      const contribution = vectors.length ? FIRST_RANK_SCORE / rank : 1 / (RRF_OFFSET + rank);
+      const score = (ranked.get(hit.id)?.score ?? 0) + contribution;
       ranked.set(hit.id, { ...hit, score });
     });
   }
+  const weight = ranked.size ? VECTOR_WEIGHT : 1;
+  vectors.forEach((hit, index) => {
+    const prior = ranked.get(hit.id);
+    const contribution = weight * FIRST_RANK_SCORE / (index + 1);
+    ranked.set(hit.id, { ...(prior ?? hit), score: (prior?.score ?? 0) + contribution });
+  });
   return [...ranked.values()];
 }
 
@@ -74,8 +101,8 @@ export async function hybridSearch(db: BrainDb, query: string, options: SearchOp
   if (!query.trim()) return [];
   const depth = limit * CANDIDATE_MULTIPLIER;
   const lists = textCandidates(db, query, kind, depth);
-  lists.push(await vectorCandidates(db, query, kind, depth, embed));
-  const resolved = resolveHits(db, fuseRanks(lists), kind === "trace");
+  const vectors = await vectorCandidates(db, query, kind, depth, embed);
+  const resolved = resolveHits(db, fuseRanks(lists, vectors), kind === "trace");
   const ordered = embed ? resolved : await rerank(query, resolved);
   const feedback = options.feedback ?? (embed ? undefined : await loadFeedback().catch(() => undefined));
   return applyFeedback(ordered, feedback).slice(0, limit);

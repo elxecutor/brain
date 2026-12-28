@@ -7,6 +7,23 @@ import { migrations, SCHEMA_VERSION } from "./schema.js";
 import { searchTraces, stats, upsertTrace } from "./trace.js";
 import { importOpencode } from "./import/opencode.js";
 
+test("v7 indexes object references after backing up the v6 database", () => {
+  const home = mkdtempSync("/tmp/opencode/brain-v7-");
+  try {
+    const original = new Database(join(home, "index.db"));
+    for (const migration of migrations.slice(0, 6)) migration.up(original);
+    original.exec("PRAGMA user_version = 6");
+    original.close();
+    const db = openBrain(home);
+    expect(db.query("SELECT name FROM sqlite_master WHERE name='engram_active_object'").get())
+      .toEqual({ name: "engram_active_object" });
+    db.close();
+    expect(readdirSync(home).some(name => /^index\.db\.v6-\d+\.bak$/.test(name))).toBe(true);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("read-only v2 supports stats, search, and dry-run without migration", () => {
   const home = mkdtempSync("/tmp/opencode/brain-db-test-");
   const path = join(home, "index.db");

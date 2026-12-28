@@ -434,6 +434,12 @@ export const migrations: Migration[] = [
   { version: 4, name: "raw attachment archive", up: (db) => db.exec(V4) },
   { version: 5, name: "stable source identity and sync state", up: (db) => db.exec(V5) },
   { version: 6, name: "knowledge identity intent and work queue", up: (db) => db.exec(V6) },
+  {
+    version: 7,
+    name: "index active entity object references",
+    up: db => db.exec(`CREATE INDEX engram_active_object ON engram(object_id)
+      WHERE status='active' AND object_id IS NOT NULL`),
+  },
 ];
 
 export const SCHEMA_VERSION = migrations[migrations.length - 1].version;

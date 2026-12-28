@@ -22,8 +22,11 @@ The [design notes](docs/plan/) describe the memory tiers; vector search is now i
 
 ## Hybrid search and migration
 
-`memory_search` and `brain search` fuse SQLite BM25 with local cosine search and exact
-entity aliases. Results cite up to five evidence IDs. Search follows explicit replacements
+`memory_search` and `brain search` combine SQLite BM25, local cosine search and exact
+entity aliases. Text search tries all terms first, then ranks partial matches by query
+coverage using English word prefixes. Equal text scores prefer newer records. Vector
+matches supplement the strongest text hits and retain full weight on semantic-only
+queries. Results cite up to five evidence IDs. Search follows explicit replacements
 and filters expired claims. Use `kind: "engram"` for current claims only or `kind: "trace"`
 for historical evidence, including retracted material. Thread adoption stays lexical.
 
@@ -267,7 +270,9 @@ Set `BRAIN_HOME` to use a different directory (tests and scratch brains do this)
 
 ## Status
 
-Working and verified on live data: schema v6, OpenCode import/ingest, FTS search, vault
+Schema v7 indexes active object references. Writable opens back up older databases before migration.
+
+Working and verified on live data: OpenCode import/ingest, FTS search, vault
 writes and reindex, manual engrams/threads/decisions, daemon + spool, rule and LLM
 extraction, exact-claim consolidation, core seeding and promotion, question answering and
 contradiction resolution, manual entities with aliases and reversible merges, MCP server,
