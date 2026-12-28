@@ -1,4 +1,4 @@
-# Brain v1.0.0
+# Brain v0.0.1
 
 Brain gives agents local memory through MCP and a Bun CLI. Search claims and conversation history, inspect the evidence behind each claim, and review corrections in a Git-backed Markdown vault.
 
@@ -14,7 +14,7 @@ Brain gives agents local memory through MCP and a Bun CLI. Search claims and con
 Install Git and Bun (tested with 1.4.5), then run:
 
 ```sh
-git clone --branch v1.0.0 --depth 1 https://github.com/elxecutor/brain.git
+git clone --branch v0.0.1 --depth 1 https://github.com/elxecutor/brain.git
 cd brain
 bun install --frozen-lockfile
 bun run brain init
@@ -27,4 +27,4 @@ The last command previews the OpenCode configuration. First use of vector search
 
 Stop any running `braind` and back up your Brain home before switching versions. Writable opens back up older SQLite databases before migrating to schema v7. The legacy plugin has a separate migration path; preview each shard with `bun run brain import plugin --db PATH --dry-run`.
 
-[Setup and privacy guidance](https://github.com/elxecutor/brain/blob/v1.0.0/README.md) · [Retrieval measurements and limitations](https://github.com/elxecutor/brain/blob/v1.0.0/docs/benchmarks/retrieval-update.md)
+[Setup and privacy guidance](https://github.com/elxecutor/brain/blob/v0.0.1/README.md) · [Retrieval measurements and limitations](https://github.com/elxecutor/brain/blob/v0.0.1/docs/benchmarks/retrieval-update.md)
