@@ -21,7 +21,7 @@ import {
   type SearchKind,
 } from "brain-core";
 
-const SERVER = { name: "brain", version: "0.1.0" };
+const SERVER = { name: "brain", version: "1.0.0" };
 const PROTOCOL = "2024-11-05";
 
 interface RpcRequest {
