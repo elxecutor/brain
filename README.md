@@ -4,7 +4,7 @@
 
 # brain
 
-*local-first, evidence-backed memory for AI agents*
+*Local-first agent memory with cited search, a Markdown vault, and MCP*
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/typescript-strict-3178c6?style=flat-square)](https://www.typescriptlang.org)
@@ -12,94 +12,34 @@
 
 </div>
 
-brain records what you said and what was answered, distils it into durable facts, curates
-those facts into an evidence-backed profile, and keeps a live model of what you are working
-on. It runs on one machine, with SQLite and a plain-markdown vault you can read and
-diff.
+Save a decision in one session and ask your agent for its source in the next.
+Brain searches local SQLite records and links each saved claim to its evidence.
+You can inspect the curated memory in a Git-backed Markdown vault or connect an
+agent through the Model Context Protocol (MCP).
 
-MCP is the primary agent interface. The original OpenCode plugin remains in `plugin/`.
-The [design notes](docs/plan/) describe the memory tiers; vector search is now implemented.
-
-## Hybrid search and migration
-
-`memory_search` and `brain search` combine SQLite BM25, local cosine search and exact
-entity aliases. Text search tries all terms first, then ranks partial matches by query
-coverage using English word prefixes. Equal text scores prefer newer records. Vector
-matches supplement the strongest text hits and retain full weight on semantic-only
-queries. Results cite up to five evidence IDs. Search follows explicit replacements
-and filters expired claims. Use `kind: "engram"` for current claims only or `kind: "trace"`
-for historical evidence, including retracted material. Thread adoption stays lexical.
-
-First use downloads quantized `Xenova/all-MiniLM-L6-v2` and embeds uncached claims.
-Text stays local. Set `BRAIN_VECTOR_MODEL` to another compatible q8 feature extraction
-model, `BRAIN_MODEL_CACHE` for model files, or `BRAIN_VECTORS=off` for lexical-only
-operation. Model failures fall back to full text with a stderr warning. The disposable
-`vectors.db` in `BRAIN_HOME` caches embeddings by model and content. For 64 or more records,
-Brain uses an in-memory USearch HNSW index with exact cosine fallback. MCP reuses it until
-the database changes. Cold indexing and rebuilding after writes can take time.
-
-Semantic coverage includes active claims and all captured history by default. Brain
-indexes overlapping 800-character windows and returns each record once. Precompute
-embeddings with `bun run brain index-vectors` before serving a large archive. The HNSW
-graph is built in memory, so the whole index must fit in RAM. Set `BRAIN_TRACE_WINDOW=0`
-for claims only or a positive integer for the latest N traces. Full-text search still
-covers the archive.
-`BRAIN_RERANK=on` downloads a second local model (`Xenova/ms-marco-MiniLM-L-6-v2`)
-to rescore up to 12 candidates. It cannot recover a candidate filtered out before ranking.
-
-After initialization, stop `braind` and preview each trusted old shard with
-`bun run brain import plugin --db /path/to/shard.db --dry-run`. Remove `--dry-run` to
-copy permanent (`neocortex`) claim text and event timestamps into the current vault.
-The source stays read-only. Choose shards carefully: the destination shares one scope.
-Temporary memories, original vectors, tags, graph links and pin settings are not copied.
-Repeating an import deduplicates claims. Disable the old plugin when switching clients.
-
-## The ladder
-
-| Tier | What it is | Where it lives | Canonical source |
-|---|---|---|---|
-| **trace** | One user turn plus the assistant reply, verbatim | SQLite | SQLite |
-| **engram** | One atomic claim or event, with provenance | SQLite + vault markdown | vault |
-| **core** | The curated, evidence-linked profile | SQLite + vault markdown | vault |
-
-Engrams are never invented without evidence. A contradiction produces a question, not a
-silent overwrite. Promotions, merges, retractions, and answers are reversible.
+[Quickstart](#quickstart) · [Connect OpenCode](#give-the-memory-to-opencode) · [Search](#hybrid-search) · [Contributing](CONTRIBUTING.md)
 
 ## Quickstart
 
+Install [Bun](https://bun.sh/) and Git. Run these commands in a Unix shell.
+The example uses keyword search so you can try it without a model download.
+
 ```sh
-git clone https://github.com/Xpektra7/brain
+git clone https://github.com/elxecutor/brain.git
 cd brain
-
-bun install
-# create ~/.brain and apply the schema
+bun install --frozen-lockfile
 bun run brain init
-
-# copy the OpenCode history in (read-only on the source database)
-bun run brain import opencode
-
-# see what it learned
-bun run brain brief
-bun run brain search "what am I building"
-bun run brain doctor
+bun run brain add "Atlas uses SQLite for local storage"
+BRAIN_VECTORS=off bun run brain search Atlas
 ```
 
-`brain import opencode` reads `~/.local/share/opencode/opencode.db` and never writes to it.
-`brain ingest opencode` is the incremental form; it only scans sessions changed since the
-last watermark for that source.
+`add` prints a claim ID (`eng_…`) and an evidence ID (`trc_…`). Search should
+return the Atlas sentence. Run `bun run brain search Atlas` to include local vectors.
 
-### Capture as it happens
-
-```sh
-bun run brain start                  # spawn braind in the background
-bun run brain start --ingest-every 300   # also ingest new sessions every 5 minutes
-bun run brain status
-bun run brain stop
-```
-
-Writes go through `braind` while it is running. If it is down, the CLI still writes
-vault-first and the MCP server falls back to a direct write. The daemon is a single-writer
-optimisation, not a durability requirement.
+> [!TIP]
+> Brain defaults to `~/.brain`. For a disposable example, run
+> `export BRAIN_HOME="$(mktemp -d)"` before `init`. Use a persistent directory
+> before configuring clients or importing history.
 
 ### Give the memory to OpenCode
 
@@ -144,6 +84,85 @@ Run `bun scripts/recall-eval.ts` for a six-query synthetic smoke test. Compare w
 Each run uses an isolated database and prints rank, stale hits and per-query latency.
 `bun scripts/client-smoke.ts` runs both installed clients with a temporary home and
 a loopback model stub. Set `CLAUDE_BIN` to override the `claude` executable.
+
+## Import OpenCode history
+
+> [!WARNING]
+> Import copies conversations into your local database. Connected agents can send
+> retrieved passages to their model provider. Import only history you intend to share.
+
+```sh
+bun run brain import opencode
+bun run brain search "what am I building"
+bun run brain doctor
+```
+
+`brain import opencode` reads `~/.local/share/opencode/opencode.db` and never writes to it.
+`brain ingest opencode` is the incremental form; it only scans sessions changed since the
+last watermark for that source.
+
+### Capture as it happens
+
+```sh
+bun run brain start --ingest-every 300   # ingest new sessions every 5 minutes
+bun run brain status
+bun run brain stop
+```
+
+For manual ingestion, start with `bun run brain start` instead.
+
+Writes go through `braind` while it is running. If it is down, the CLI still writes
+vault-first and the MCP server falls back to a direct write. The daemon is a single-writer
+optimisation, not a durability requirement.
+
+## Hybrid search
+
+`memory_search` and `brain search` combine SQLite BM25, local cosine search and exact
+entity aliases. Text search tries all terms first, then ranks partial matches by query
+coverage using English word prefixes. Equal text scores prefer newer records. Vector
+matches supplement the strongest text hits and retain full weight on semantic-only
+queries. Results cite up to five evidence IDs. Search follows explicit replacements
+and filters expired claims. Use `kind: "engram"` for current claims only or `kind: "trace"`
+for historical evidence, including retracted material. Thread adoption stays lexical.
+
+First use downloads quantized `Xenova/all-MiniLM-L6-v2` and embeds uncached claims.
+Text stays local. Set `BRAIN_VECTOR_MODEL` to another compatible q8 feature extraction
+model, `BRAIN_MODEL_CACHE` for model files, or `BRAIN_VECTORS=off` for lexical-only
+operation. Model failures fall back to full text with a stderr warning. The disposable
+`vectors.db` in `BRAIN_HOME` caches embeddings by model and content. For 64 or more records,
+Brain uses an in-memory USearch HNSW index with exact cosine fallback. MCP reuses it until
+the database changes. Cold indexing and rebuilding after writes can take time.
+
+Semantic coverage includes active claims and all captured history by default. Brain
+indexes overlapping 800-character windows and returns each record once. Precompute
+embeddings with `bun run brain index-vectors` before serving a large archive. The HNSW
+graph is built in memory, so the whole index must fit in RAM. Set `BRAIN_TRACE_WINDOW=0`
+for claims only or a positive integer for the latest N traces. Full-text search still
+covers the archive.
+`BRAIN_RERANK=on` downloads a second local model (`Xenova/ms-marco-MiniLM-L-6-v2`)
+to rescore up to 12 candidates. It cannot recover a candidate filtered out before ranking.
+
+### Migrate the legacy plugin
+
+After initialization, stop `braind` and preview each trusted old shard with
+`bun run brain import plugin --db /path/to/shard.db --dry-run`. Remove `--dry-run` to
+copy permanent (`neocortex`) claim text and event timestamps into the current vault.
+The source stays read-only. Choose shards carefully: the destination shares one scope.
+Temporary memories, original vectors, tags, graph links and pin settings are not copied.
+Repeating an import deduplicates claims. Disable the old plugin when switching clients.
+
+## Memory tiers
+
+| Tier | What it is | Where it lives | Canonical source |
+|---|---|---|---|
+| **trace** | One user turn plus the assistant reply, verbatim | SQLite | SQLite |
+| **engram** | One atomic claim or event, with provenance | SQLite + vault markdown | vault |
+| **core** | The curated, evidence-linked profile | SQLite + vault markdown | vault |
+
+Engrams are never invented without evidence. A contradiction produces a question, not a
+silent overwrite. Promotions, merges, retractions, and answers are reversible.
+
+## Deployment options
 
 ### PostgreSQL retrieval storage
 
@@ -195,6 +214,9 @@ bun run brain extract --rules     # deterministic rules, free
 bun run brain extract --llm       # model extraction, resumable and batched
 bun run brain extract --llm --dry-run
 ```
+
+> [!IMPORTANT]
+> LLM extraction sends trace content to the configured endpoint. Review your provider and data before running it.
 
 LLM extraction uses `OPENAI_BASE_URL` / `OPENAI_API_KEY` (or `BRAIN_EXTRACT_*`), defaults to
 `deepseek-v4.1-flash:free`, and stores its bookkeeping in `extraction_run` and `model_call`.
@@ -268,7 +290,7 @@ Storage layout:
 
 Set `BRAIN_HOME` to use a different directory (tests and scratch brains do this).
 
-## Status
+## Project status
 
 Schema v7 indexes active object references. Writable opens back up older databases before migration.
 
@@ -283,7 +305,13 @@ automatic core demotion, fuzzy consolidation, encrypted `age` export, and the Op
 plugin capture spike (deferred until it can run in a sandbox). See [`docs/plan/07-roadmap.md`](docs/plan/07-roadmap.md) for the
 phase-by-phase state.
 
-## Development
+## Contributing and support
+
+See [Contributing](CONTRIBUTING.md) for setup, tests and private security reporting.
+Please follow the [Code of Conduct](CODE_OF_CONDUCT.md). For reproducible bugs,
+[open an issue](https://github.com/elxecutor/brain/issues) with synthetic examples.
+
+### Development
 
 ```sh
 bun test core          # core + CLI integration tests
