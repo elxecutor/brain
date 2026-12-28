@@ -29,11 +29,6 @@ interface ChatMessageConfig {
   injectOn: "first" | "always";
 }
 
-interface CompactionConfig {
-  enabled: boolean;
-  memoryLimit: number;
-}
-
 interface HumanMemoryModelConfig {
   enabled: boolean;
   initialStability: number;
@@ -41,7 +36,6 @@ interface HumanMemoryModelConfig {
   retrievabilityFactor: number;
   growthFactor: number;
   pruneRetrievabilityFloor: number;
-  consolidationIntervalHours: number;
   consolidation: {
     pruneRetrievabilityFloor: number;
     mergeSimilarityThreshold: number;
@@ -53,7 +47,6 @@ interface HumanMemoryModelConfig {
 interface SynthesisConfig {
   enabled: boolean;
   maxSynthesizedFacts: number;
-  provider?: string;
   model?: string;
   apiUrl?: string;
   apiKey?: string;
@@ -78,37 +71,20 @@ export interface PluginConfig {
   /** @deprecated Use language instead */
   autoCaptureLanguage?: string;
   defaultLanguage?: string;
-  userEmailOverride?: string;
-  userNameOverride?: string;
   embeddingApiKey?: string;
-  opencodeProvider?: string;
-  opencodeModel?: string;
-  memoryProvider?: string;
-  memoryModel?: string;
   memoryApiUrl?: string;
-  memoryApiKey?: string;
-  memoryTemperature?: number;
-  memoryExtraParams?: Record<string, unknown>;
   vectorBackend: "usearch-first" | "exact-scan" | "usearch";
   webServerEnabled: boolean;
   webServerPort: number;
   webServerHost: string;
   maxVectorsPerShard: number;
-  autoCleanupEnabled: boolean;
-  autoCleanupRetentionDays: number;
-  deduplicationEnabled: boolean;
-  deduplicationSimilarityThreshold: number;
-  userProfileAnalysisInterval: number;
   containerTagPrefix: string;
-  showErrorToasts: boolean;
   defaultLinkType: string;
-  maxTraversalDepth: number;
   autoLinkMaxConnections: number;
   autoLinkSimilarityThreshold: number;
   humanMemoryModel: HumanMemoryModelConfig;
   synthesis: SynthesisConfig;
   hippocampus: HippocampusConfig;
-  compaction: CompactionConfig;
   chatMessage: ChatMessageConfig;
 }
 
@@ -124,15 +100,8 @@ const DEFAULTS: PluginConfig = {
   webServerPort: 4747,
   webServerHost: "127.0.0.1",
   maxVectorsPerShard: 50000,
-  autoCleanupEnabled: true,
-  autoCleanupRetentionDays: 30,
-  deduplicationEnabled: true,
-  deduplicationSimilarityThreshold: 0.75,
-  userProfileAnalysisInterval: 10,
   containerTagPrefix: "opencode",
-  showErrorToasts: true,
   defaultLinkType: "related",
-  maxTraversalDepth: 3,
   autoLinkMaxConnections: 3,
   autoLinkSimilarityThreshold: 0.5,
   humanMemoryModel: {
@@ -142,7 +111,6 @@ const DEFAULTS: PluginConfig = {
     retrievabilityFactor: 0.9,
     growthFactor: 0.3,
     pruneRetrievabilityFloor: 0.05,
-    consolidationIntervalHours: 24,
     consolidation: {
       pruneRetrievabilityFloor: 0.05,
       mergeSimilarityThreshold: 0.95,
@@ -162,7 +130,6 @@ const DEFAULTS: PluginConfig = {
     ttlDays: 7,
     initialStability: 0.3,
   },
-  compaction: { enabled: true, memoryLimit: 10 },
   chatMessage: {
     enabled: true,
     maxMemories: 3,
@@ -206,32 +173,15 @@ function buildConfig(fileConfig: Partial<PluginConfig>): PluginConfig {
     maxMemories: fileConfig.maxMemories ?? DEFAULTS.maxMemories,
     language: fileConfig.language ?? fileConfig.autoCaptureLanguage,
     defaultLanguage: fileConfig.defaultLanguage,
-    userEmailOverride: fileConfig.userEmailOverride,
-    userNameOverride: fileConfig.userNameOverride,
     embeddingApiKey: fileConfig.embeddingApiKey,
-    opencodeProvider: fileConfig.opencodeProvider,
-    opencodeModel: fileConfig.opencodeModel,
-    memoryProvider: fileConfig.memoryProvider,
-    memoryModel: fileConfig.memoryModel,
     memoryApiUrl: fileConfig.memoryApiUrl,
-    memoryApiKey: fileConfig.memoryApiKey,
-    memoryTemperature: fileConfig.memoryTemperature,
-    memoryExtraParams: fileConfig.memoryExtraParams,
-    vectorBackend: (fileConfig.vectorBackend ?? "usearch-first") as PluginConfig["vectorBackend"],
+    vectorBackend: fileConfig.vectorBackend ?? DEFAULTS.vectorBackend,
     webServerEnabled: fileConfig.webServerEnabled ?? DEFAULTS.webServerEnabled,
     webServerPort: fileConfig.webServerPort ?? DEFAULTS.webServerPort,
     webServerHost: fileConfig.webServerHost ?? DEFAULTS.webServerHost,
     maxVectorsPerShard: fileConfig.maxVectorsPerShard ?? DEFAULTS.maxVectorsPerShard,
-    autoCleanupEnabled: fileConfig.autoCleanupEnabled ?? DEFAULTS.autoCleanupEnabled,
-    autoCleanupRetentionDays: fileConfig.autoCleanupRetentionDays ?? DEFAULTS.autoCleanupRetentionDays,
-    deduplicationEnabled: fileConfig.deduplicationEnabled ?? DEFAULTS.deduplicationEnabled,
-    deduplicationSimilarityThreshold:
-      fileConfig.deduplicationSimilarityThreshold ?? DEFAULTS.deduplicationSimilarityThreshold,
-    userProfileAnalysisInterval: fileConfig.userProfileAnalysisInterval ?? DEFAULTS.userProfileAnalysisInterval,
     containerTagPrefix: fileConfig.containerTagPrefix ?? DEFAULTS.containerTagPrefix,
-    showErrorToasts: fileConfig.showErrorToasts ?? DEFAULTS.showErrorToasts,
     defaultLinkType: fileConfig.defaultLinkType ?? DEFAULTS.defaultLinkType,
-    maxTraversalDepth: fileConfig.maxTraversalDepth ?? DEFAULTS.maxTraversalDepth,
     autoLinkMaxConnections: fileConfig.autoLinkMaxConnections ?? DEFAULTS.autoLinkMaxConnections,
     autoLinkSimilarityThreshold: fileConfig.autoLinkSimilarityThreshold ?? DEFAULTS.autoLinkSimilarityThreshold,
     humanMemoryModel: {
@@ -243,8 +193,6 @@ function buildConfig(fileConfig: Partial<PluginConfig>): PluginConfig {
       growthFactor: fileConfig.humanMemoryModel?.growthFactor ?? DEFAULTS.humanMemoryModel.growthFactor,
       pruneRetrievabilityFloor:
         fileConfig.humanMemoryModel?.pruneRetrievabilityFloor ?? DEFAULTS.humanMemoryModel.pruneRetrievabilityFloor,
-      consolidationIntervalHours:
-        fileConfig.humanMemoryModel?.consolidationIntervalHours ?? DEFAULTS.humanMemoryModel.consolidationIntervalHours,
       consolidation: {
         pruneRetrievabilityFloor:
           fileConfig.humanMemoryModel?.consolidation?.pruneRetrievabilityFloor ??
@@ -263,7 +211,6 @@ function buildConfig(fileConfig: Partial<PluginConfig>): PluginConfig {
     synthesis: {
       enabled: fileConfig.synthesis?.enabled ?? DEFAULTS.synthesis.enabled,
       maxSynthesizedFacts: fileConfig.synthesis?.maxSynthesizedFacts ?? DEFAULTS.synthesis.maxSynthesizedFacts,
-      provider: fileConfig.synthesis?.provider ?? DEFAULTS.synthesis.provider,
       model: fileConfig.synthesis?.model ?? DEFAULTS.synthesis.model,
       apiUrl: fileConfig.synthesis?.apiUrl ?? DEFAULTS.synthesis.apiUrl,
       apiKey: fileConfig.synthesis?.apiKey ?? DEFAULTS.synthesis.apiKey,
@@ -276,23 +223,18 @@ function buildConfig(fileConfig: Partial<PluginConfig>): PluginConfig {
       ttlDays: fileConfig.hippocampus?.ttlDays ?? DEFAULTS.hippocampus.ttlDays,
       initialStability: fileConfig.hippocampus?.initialStability ?? DEFAULTS.hippocampus.initialStability,
     },
-    compaction: {
-      enabled: fileConfig.compaction?.enabled ?? DEFAULTS.compaction.enabled,
-      memoryLimit: fileConfig.compaction?.memoryLimit ?? DEFAULTS.compaction.memoryLimit,
-    },
     chatMessage: {
       enabled: fileConfig.chatMessage?.enabled ?? DEFAULTS.chatMessage.enabled,
       maxMemories: fileConfig.chatMessage?.maxMemories ?? DEFAULTS.chatMessage.maxMemories,
       excludeCurrentSession:
         fileConfig.chatMessage?.excludeCurrentSession ?? DEFAULTS.chatMessage.excludeCurrentSession,
       maxAgeDays: fileConfig.chatMessage?.maxAgeDays,
-      injectOn: (fileConfig.chatMessage?.injectOn ?? "first") as "first" | "always",
+      injectOn: fileConfig.chatMessage?.injectOn ?? DEFAULTS.chatMessage.injectOn,
     },
   };
 }
 
-const _globalFileConfig = loadConfigFromPaths(CONFIG_FILES);
-export let CONFIG: PluginConfig = buildConfig(_globalFileConfig);
+export let CONFIG: PluginConfig = buildConfig(loadConfigFromPaths(CONFIG_FILES));
 
 export function initConfig(directory: string): void {
   const projectPaths = [join(directory, ".opencode", "brain.jsonc"), join(directory, ".opencode", "brain.json")];

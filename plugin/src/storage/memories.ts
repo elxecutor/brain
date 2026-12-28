@@ -145,7 +145,7 @@ export function addLink(
     INSERT OR IGNORE INTO links (source_id, target_id, link_type, metadata, created_at, strength)
     VALUES (?, ?, ?, ?, ?, ?)
   `).run(sourceId, targetId, linkType ?? CONFIG.defaultLinkType ?? "related", metadata ?? null, now, s);
-  const row = db.prepare(`SELECT last_insert_rowid() as id`).get() as any;
+  const row = db.prepare(`SELECT last_insert_rowid() as id`).get() as { id: number };
   return {
     id: row.id,
     sourceId,
@@ -183,7 +183,7 @@ export function removeLink(db: Database, sourceId: string, targetId: string, lin
 
 export function getLinkedMemories(db: Database, memoryId: string, linkType?: string, minStrength?: number): Link[] {
   let sql = `SELECT * FROM links WHERE (source_id = ? OR target_id = ?)`;
-  const params: any[] = [memoryId, memoryId];
+  const params: (string | number)[] = [memoryId, memoryId];
   if (linkType) {
     sql += ` AND link_type = ?`;
     params.push(linkType);
@@ -305,38 +305,30 @@ export function storeCluster(db: Database, scope: string, memberIds: string[], a
   return { id: row.id, scope, memberIds, avgStrength, createdAt: now };
 }
 
+interface ClusterRow {
+  id: number;
+  scope: string;
+  member_ids: string;
+  avg_strength: number;
+  created_at: number;
+}
+
+function rowToCluster(row: ClusterRow): Cluster {
+  return {
+    id: row.id,
+    scope: row.scope,
+    memberIds: JSON.parse(row.member_ids),
+    avgStrength: row.avg_strength,
+    createdAt: row.created_at,
+  };
+}
+
 export function getClustersForMemory(db: Database, memoryId: string): Cluster[] {
-  const rows = db.prepare(`SELECT * FROM clusters WHERE member_ids LIKE ?`).all(`%${memoryId}%`) as Array<{
-    id: number;
-    scope: string;
-    member_ids: string;
-    avg_strength: number;
-    created_at: number;
-  }>;
-  return rows
-    .filter((r) => JSON.parse(r.member_ids).includes(memoryId))
-    .map((r) => ({
-      id: r.id,
-      scope: r.scope,
-      memberIds: JSON.parse(r.member_ids),
-      avgStrength: r.avg_strength,
-      createdAt: r.created_at,
-    }));
+  const rows = db.prepare(`SELECT * FROM clusters WHERE member_ids LIKE ?`).all(`%${memoryId}%`) as ClusterRow[];
+  return rows.map(rowToCluster).filter(cluster => cluster.memberIds.includes(memoryId));
 }
 
 export function getAllClusters(db: Database): Cluster[] {
-  const rows = db.prepare(`SELECT * FROM clusters`).all() as Array<{
-    id: number;
-    scope: string;
-    member_ids: string;
-    avg_strength: number;
-    created_at: number;
-  }>;
-  return rows.map((r) => ({
-    id: r.id,
-    scope: r.scope,
-    memberIds: JSON.parse(r.member_ids),
-    avgStrength: r.avg_strength,
-    createdAt: r.created_at,
-  }));
+  const rows = db.prepare(`SELECT * FROM clusters`).all() as ClusterRow[];
+  return rows.map(rowToCluster);
 }
