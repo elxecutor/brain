@@ -7,6 +7,73 @@ import { hybridSearch } from "./hybrid.js";
 import { addEngram, setEngramStatus } from "./memory.js";
 import { vectorCandidates, vectorRevision } from "./vector-index.js";
 
+test("named evidence survives paraphrases and ambiguous links do not displace direct matches", async () => {
+  const home = mkdtempSync("/tmp/opencode/brain-named-");
+  const db = openBrain(home);
+  try {
+    const add = (claim: string) => addEngram(db, { claim }).id;
+    const search = (query: string) => hybridSearch(db, query, {
+      kind: "engram", limit: 3, embed: async () => new Float32Array([0, 0]),
+    });
+    const report = add("Routine minutes. ".repeat(80) + "Riverton used a crane during the storm to retrieve the bell.");
+    for (let i = 0; i < 8; i++) add(`District ${i} storm exercise: volunteers saved the bell.`);
+    expect((await search("Which device saved the bell during storms in Riverton?"))[0].id).toBe(report);
+    const site = add("Riverton contracts Maple & Reed for repairs.");
+    const vendor = add("Maple & Reed daytime telephone number 555.");
+    const query = "Which daytime telephone number belongs to the contractor in Riverton?";
+    expect((await search(query)).slice(0, 2).map(hit => hit.id)).toEqual([vendor, site]);
+    add("Maple & Reed daytime telephone number 666.");
+    expect((await search(query)).slice(0, 2).map(hit => hit.id)).not.toEqual([vendor, site]);
+  } finally {
+    db.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("explicit edition references affect current searches only and leave history intact", async () => {
+  const home = mkdtempSync("/tmp/opencode/brain-edition-");
+  const db = openBrain(home);
+  try {
+    const prior = addEngram(db, { claim: "Draft edition: Elm library meetings start Tuesday." });
+    const other = addEngram(db, { claim: "Draft edition: Elm library classes start Tuesday." });
+    const current = addEngram(db, { claim: "Update superseding the draft edition: Elm library meetings start Friday." });
+    const search = async (query: string) => (await hybridSearch(db, query, {
+      kind: "engram", embed: async () => new Float32Array([1, 0]),
+    })).map(hit => hit.id);
+    const hits = await search("What happens now at Elm library?");
+    expect(hits).toContain(current.id);
+    expect(hits).toContain(other.id);
+    expect(hits).not.toContain(prior.id);
+    expect(await search("Compare previous and current Elm library meetings")).toContain(prior.id);
+    expect(await search("Elm library meetings")).toContain(prior.id);
+    const memo = addEngram(db, { claim: "Winter schedule for Elm library. Doors open at nine." });
+    addEngram(db, { claim: "Correction for Elm library. Doors open at ten. Winter schedule is obsolete." });
+    expect(await search("Elm library current opening hours")).not.toContain(memo.id);
+    expect(await search("Elm library previous opening hours")).toContain(memo.id);
+  } finally {
+    db.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("manual evidence and its claim share an embedding in combined retrieval", async () => {
+  const home = mkdtempSync("/tmp/opencode/brain-shared-");
+  const db = openBrain(home);
+  try {
+    addEngram(db, { claim: "Maple library" });
+    const encoded: string[] = [];
+    const hits = await vectorCandidates(db, "books", "all", 5, async text => {
+      encoded.push(text);
+      return new Float32Array([1, 0]);
+    });
+    expect(encoded).toEqual(["Maple library", "books"]);
+    expect(hits.map(hit => hit.type)).toEqual(["engram", "trace"]);
+  } finally {
+    db.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("partial search rescues long claims, follows unique names and preserves obsolete evidence", async () => {
   const home = mkdtempSync("/tmp/opencode/brain-coverage-");
   const db = openBrain(home);

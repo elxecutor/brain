@@ -43,7 +43,8 @@ function keywordMatches(db: BrainDb, query: string, kind: SearchKind, limit: num
     }
     const clauses = terms.map(term => names.has(term) ? `"${names.get(term)}"` : termClause(term));
     const complete = matchEngrams(db, clauses.join(" AND "), limit);
-    const priority = complete.length ? complete : linkedClaims(db, clauses);
+    const priority = complete.length ? complete : linkedClaims(db, clauses) ??
+      namedEvidence(db, query, terms, names);
     if (priority) {
       const ids = new Set(priority.map(hit => hit.id));
       const rest = matches.filter(hit => !ids.has(hit.id));
@@ -51,6 +52,94 @@ function keywordMatches(db: BrainDb, query: string, kind: SearchKind, limit: num
     }
   }
   return rankPartial(matches, terms);
+}
+
+// A rare name may be the only literal link between a paraphrase and a
+// long source. Search a small, unambiguous neighborhood before truncation.
+function namedEvidence(db: BrainDb, query: string, terms: string[], names: Map<string, string>) {
+  const subjects = terms.filter(term => names.has(term) && !query.startsWith(names.get(term)!));
+  if (subjects.length !== 1) return;
+  const subject = subjects[0];
+  const local = matchEngrams(db, `"${names.get(subject)}"`, 17);
+  if (!local.length || local.length > 16) return;
+  const others = terms.filter(term => term !== subject && term.length >= 3);
+  const coverage = (text: string) => {
+    const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+    return others.filter(term => words.some(word => word.startsWith(term))).length;
+  };
+  // Require the name and the supporting terms in the same context window.
+  // A long document mentioning them in unrelated sections is poor evidence.
+  const passages = local.filter(hit => {
+    if (hit.snippet.length <= 512) return false;
+    const name = new RegExp(`\\b${names.get(subject)}\\b`, "gi");
+    for (const match of hit.snippet.matchAll(name)) {
+      const window = hit.snippet.slice(Math.max(0, match.index - 160), match.index + 160);
+      if (coverage(window) >= 2) return true;
+    }
+    return false;
+  });
+  if (passages.length) return passages;
+
+  // Follow a distinctive proper name only if the other end independently
+  // matches multiple query terms. Avoid expanding common or ambiguous names.
+  if (others.length < 3) return;
+  const links = local.flatMap(anchor => {
+    const phrases = anchor.snippet.match(/\b[A-Z][a-zA-Z]+(?:[ \t]+(?:&[ \t]+)?[A-Z][a-zA-Z]+){1,3}\b/g) ?? [];
+    return phrases.filter(name => !name.toLowerCase().includes(subject)).map(name => ({ anchor, name }));
+  });
+  if (links.length > 4) return;
+  const pairs: MemoryHit[][] = [];
+  for (const { anchor, name } of links) {
+    const related = matchEngrams(db, `"${name}"`, 4);
+    if (related.length === 4) continue;
+    for (const hit of related) {
+      if (hit.id === anchor.id) continue;
+      const words = hit.snippet.toLowerCase().match(/[a-z]+/g) ?? [];
+      const overlap = others.filter(term => words.some(word =>
+        word.startsWith(term) || (term.length >= 6 && word.startsWith(term.slice(0, 5)))));
+      if (overlap.length >= 2 && coverage(hit.snippet) > 0) pairs.push([hit, anchor]);
+    }
+  }
+  if (pairs.length === 1) return pairs[0];
+}
+
+// Only omit an explicitly named earlier document for a current-state query.
+// Require a unique matching label and shared subject; never change stored status.
+function currentEvidence(query: string, hits: MemoryHit[], limit: number) {
+  if (!/\b(?:now|current|currently|latest)\b/i.test(query) ||
+      /\b(?:history|historical|previous|original|before|old|earlier|compare|superseded|obsolete|changed)\b/i.test(query)) return hits;
+  const terms = new Set(contentTerms(query));
+  const outdated = new Set<string>();
+  for (const update of hits.slice(0, limit)) {
+    if (update.type !== "engram") continue;
+    const ref = update.snippet.match(/\bsupersed(?:es|ing)\s+(?:the\s+)?([\w-]+(?: +[\w-]+){0,3}):\s*([^.!?\n]+)/i);
+    let label: string;
+    let topic: string[];
+    if (ref) {
+      label = `${ref[1].toLowerCase()}:`;
+      topic = contentTerms(ref[2]).slice(0, 3);
+      if (topic.length < 3 || !terms.has(topic[0])) continue;
+    } else {
+      const correction = update.snippet.match(/\bcorrection for ([^.!?\n]{3,80})[.!?]/i);
+      if (!correction) continue;
+      const retired = update.snippet.match(/(?:^|[.!?]\s+)(?:the )?([\w-]+(?: +[\w-]+){1,3}) is obsolete\b/i);
+      if (!retired) continue;
+      label = `${retired[1].toLowerCase()} for `;
+      topic = contentTerms(correction[1]);
+      if (topic.length < 2 || !topic.every(term => terms.has(term))) continue;
+    }
+    const prior = hits.filter(hit => {
+      if (hit.type !== "engram" || hit.id === update.id) return false;
+      const text = hit.snippet.toLowerCase();
+      const at = text.indexOf(label);
+      if (at < 0 || at > 32 || !/^(?:[\w-]+\d+\s+)?$/.test(text.slice(0, at))) return false;
+      const words = contentTerms(text.slice(at + label.length).split(/[.!?\n]/, 1)[0]);
+      if (!ref && words.length !== topic.length) return false;
+      return topic.every((term, i) => term === words[i]);
+    });
+    if (prior.length === 1) outdated.add(prior[0].id);
+  }
+  return hits.filter(hit => !outdated.has(hit.id));
 }
 
 // A query can describe a subject at the end and ask for an attribute at
@@ -171,5 +260,6 @@ export async function hybridSearch(db: BrainDb, query: string, options: SearchOp
   })();
   const ordered = embed ? resolved : await rerank(query, resolved);
   const feedback = options.feedback ?? (embed ? undefined : await loadFeedback().catch(() => undefined));
-  return applyFeedback(ordered, feedback).slice(0, limit);
+  const ranked = applyFeedback(ordered, feedback);
+  return (kind === "trace" ? ranked : currentEvidence(query, ranked, limit)).slice(0, limit);
 }

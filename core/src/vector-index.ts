@@ -70,8 +70,11 @@ function readParents(db: BrainDb, kind: SearchKind, count: number): Parent[] {
     for (const row of claims.iterate()) rows.push(row as Parent);
   }
   if (kind !== "engram" && count) {
+    // Avoid a synthetic trailing newline on one-sided traces. A claim and
+    // its identical manual evidence then share the same embedding cache key.
     const traces = db.query(`SELECT 'trace' AS type, id, kind, started_at AS at,
-      user_text || char(10) || coalesce(assistant_text,'') AS snippet
+      CASE WHEN coalesce(assistant_text,'')='' THEN user_text
+           ELSE user_text || char(10) || assistant_text END AS snippet
       FROM trace ORDER BY started_at DESC LIMIT ?`);
     for (const row of traces.iterate(count)) rows.push(row as Parent);
   }

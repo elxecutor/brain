@@ -138,3 +138,31 @@ insert 17 took 1,017 ms versus 88 ms. Default search now reuses the base index
 when both claims and traces grow, compacting only the additions. The parent
 check remains linear, and removals, edits or more than 512 accumulated new
 parents still require a rebuild.
+
+## Paraphrase and correction replay
+
+`heldout-MCP.zip` (SHA-256 `b7d3518054d022a249450306a5d1294c372dc13c167320d2517036ddbd623536`):
+the manifest matched, and all 240 scored requests and reply ID lists agreed
+with the fixture and event log. Recomputed Recall@5 was 70.83% for Brain
+and 49.17% for GBrain. Only Brain was rerun locally.
+
+Using `240.json` in the same local stdio procedure above, one run per version:
+
+| Default hybrid | `735dcae` | Revised |
+| --- | ---: | ---: |
+| Evidence Recall@1 | 44.58% | 70.00% |
+| Complete@5 | 74/120 | 120/120 |
+| Long passage in five | 0/24 | 24/24 |
+| Both linked records in five | 2/24 | 24/24 |
+| Obsolete record in five | 24/24 | 0/24 |
+| Warm median | 28.50 ms | 28.52 ms |
+| First search with empty vector cache | 16.56 s | 11.88 s |
+| Cached vectors | 531 | 288 |
+
+One-sided traces now share identical claim embeddings. The earlier 1,000-record
+fixture returned 380/512 complete sets (previously 378) and zero obsolete hits
+on the 26 current-state probes. These are tuning results. The smaller fixture
+repeats five question templates and its conversation controls still scored
+0/24 at rank one. The fallback requires a distinctive capitalized name, and
+current-state filtering requires an explicit reference to an earlier document.
+Neither rule establishes general reasoning or contradiction resolution.
