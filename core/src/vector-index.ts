@@ -1,4 +1,6 @@
 import { join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { createReadStream, linkSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { cosineSimilarity } from "./cosine.js";
 import { brainHome, type BrainDb } from "./db.js";
 import { digest } from "./ids.js";
@@ -81,12 +83,53 @@ function readParents(db: BrainDb, kind: SearchKind, count: number): Parent[] {
   return rows;
 }
 
-async function createLookup(chunks: Chunk[], vectors: Float32Array[]): Promise<Lookup> {
+// Keys in USearch are positions. Hash the ordered vector bytes so even a
+// reordered or re-embedded snapshot cannot reuse the wrong graph.
+async function createLookup(chunks: Chunk[], vectors: Float32Array[], slot?: SearchKind, rebuild = false): Promise<Lookup> {
   if (chunks.length >= HNSW_MIN_CHUNKS) {
     try {
       const { Index, MetricKind } = await import("usearch");
-      const index = new Index(vectors[0].length, MetricKind.Cos);
-      vectors.forEach((vector, i) => index.add(BigInt(i), vector));
+      const dimensions = vectors[0].length;
+      const fresh = () => new Index(dimensions, MetricKind.Cos);
+      let index = fresh();
+      const path = slot && join(brainHome(), `vectors-${slot}.usearch`);
+      const hash = createHash("sha256").update(`cos-v1:${dimensions}:`);
+      if (path) for (const vector of vectors) hash.update(vector);
+      const checksum = async (file: string) => {
+        const state = hash.copy();
+        for await (const bytes of createReadStream(file)) state.update(bytes);
+        return state.digest("hex");
+      };
+      let loaded = false;
+      if (path && !rebuild) {
+        // Pin the inode through verification and loading across concurrent rebuilds.
+        const pinned = `${path}.${randomUUID()}`;
+        try {
+          linkSync(path, pinned);
+          if (readFileSync(`${path}.sha256`, "utf8") === await checksum(pinned)) {
+            index.load(pinned);
+            loaded = index.size() === chunks.length && index.dimensions() === dimensions;
+          }
+        } catch { /* Missing or incompatible disposable cache. */ }
+        finally { rmSync(pinned, { force: true }); }
+      }
+      if (!loaded) {
+        index = fresh();
+        vectors.forEach((vector, i) => index.add(BigInt(i), vector));
+        if (path) {
+          const tmp = `${path}.${randomUUID()}`;
+          try {
+            index.save(tmp);
+            writeFileSync(`${tmp}.sha256`, await checksum(tmp));
+            renameSync(tmp, path);
+            renameSync(`${tmp}.sha256`, `${path}.sha256`);
+          } catch {
+            // A read-only cache must not disable in-memory retrieval.
+            rmSync(tmp, { force: true });
+            rmSync(`${tmp}.sha256`, { force: true });
+          }
+        }
+      }
       return (target, depth, context) => {
         const matches = index.search(target, Math.min(chunks.length, depth * CHUNK_OVERSAMPLING), 1);
         return mergeMatches(Array.from(matches.keys, (key, i) => ({
@@ -148,7 +191,7 @@ function exactSearch(chunks: Chunk[], vectors: Float32Array[], target: Float32Ar
     passage(chunks[position], score, first, last, context));
 }
 
-async function buildIndex(rows: Parent[], encoder: Encoder, ephemeral: boolean, rebuild: boolean): Promise<Lookup> {
+async function buildIndex(rows: Parent[], encoder: Encoder, ephemeral: boolean, rebuild: boolean, slot?: SearchKind): Promise<Lookup> {
   const options = chunkSettings();
   if (options.chunkTokens + (options.chunkSnapToBoundary ? options.chunkSnapMaxDrift : 0) > encoder.capacity) {
     throw new Error(`Chunk budget exceeds model capacity of ${encoder.capacity} tokens`);
@@ -199,7 +242,7 @@ async function buildIndex(rows: Parent[], encoder: Encoder, ephemeral: boolean, 
       if (!encoder.batch || pending.size >= BATCH_SIZE) await flush();
     }
     if (pending.size) await flush();
-    return await createLookup(chunks, keys.map(key => unique.get(key)!));
+    return await createLookup(chunks, keys.map(key => unique.get(key)!), slot, rebuild);
   } finally {
     store?.close();
     await cache.close();
@@ -255,7 +298,8 @@ async function getIndex(db: BrainDb, kind: SearchKind, embed?: Embed, rebuild = 
   // edit, removal, settings change or the pending parent limit forces a rebuild.
   const compact = added && cached && cached.parts.length > MAX_APPEND_PARTS;
   const batch = compact ? pending : added ?? rows;
-  const part = (encoder ??= loadEncoder()).then(codec => buildIndex(batch, codec, false, rebuild));
+  const slot = transactional || added || process.env.BRAIN_POSTGRES_URL ? undefined : kind;
+  const part = (encoder ??= loadEncoder()).then(codec => buildIndex(batch, codec, false, rebuild, slot));
   const parts = added && cached ? [...(compact ? [cached.parts[0]] : cached.parts), part] : [part];
   const lookup = added ? Promise.all(parts).then((searches): Lookup =>
     (target, depth, context) => searches.flatMap(search => search(target, depth, context))

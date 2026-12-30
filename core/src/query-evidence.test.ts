@@ -3,11 +3,45 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { openBrain } from "./db.js";
 import { hybridSearch } from "./hybrid.js";
 import { addEngram } from "./memory.js";
-import { datedRevision, identifierPair, matchesSpeaker, promotePassages, replacementPair, supportingTurn } from "./query-evidence.js";
+import { datedRevision, identifierPair, matchesSpeaker, passageFallback, promotePassages, replacementPair, supportingTurn, topicRevision } from "./query-evidence.js";
 import { matchEngrams, type MemoryHit } from "./search.js";
 
 const claim = (id: string, snippet: string, score = 1): MemoryHit =>
   ({ id, snippet, score, type: "engram", kind: "fact", at: 0 });
+
+test("dated replacements preserve sibling topics and reject ambiguous old versions", () => {
+  const old = claim("a", "2019 notes: Harbor depot. Night heating used coal.");
+  const next = claim("b", "2024 log: Harbor depot. Replaced night heating. Heat pumps now run.");
+  const sibling = claim("c", "2019 notes: Harbor depot. Night patrol uses badges.");
+  const hits = [old, sibling, next];
+  const q = "How does Harbor heating work in 2026?";
+  expect(topicRevision(q, hits)).toEqual({ preferred: next, retired: old });
+  expect(topicRevision("Harbor heating in 2020?", hits)).toEqual({ preferred: old });
+  expect(topicRevision("Current Harbor night patrol?", hits)).toBeUndefined();
+  expect(topicRevision(q, [...hits, { ...old, id: "d" }])).toBeUndefined();
+});
+
+test("recover a unique long source and follow a code to an explicitly queried speaker", () => {
+  const home = mkdtempSync("/tmp/opencode/brain-source-");
+  const db = openBrain(home);
+  try {
+    const add = (text: string) => claim(addEngram(db, { claim: text }).id, text);
+    const report = add("Harbor inspection. " + "Routine checks. ".repeat(60) + "Harbor repairs finished.");
+    const sample = [add("Harbor map"), add("Harbor menu"), add("Harbor trees")];
+    const q = "Who documented Harbor maintenance?";
+    expect(passageFallback(db, q, sample)?.id).toBe(report.id);
+    add("Harbor inventory. ".repeat(60));
+    expect(passageFallback(db, q, sample)).toBeUndefined();
+    const start = add("Elena: Package for the depot is Z77.");
+    const end = add("James: Z77 goes to Rome.");
+    const terms = ["elena", "package", "depot", "jame"];
+    expect(identifierPair(db, [start], terms, "Elena depot package James")?.[1].id).toBe(end.id);
+    expect(identifierPair(db, [start], terms, "Elena depot package Jame")).toBeUndefined();
+  } finally {
+    db.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 
 test("a replacement requires a matching subject, attribute and unambiguous prior version", () => {
   const old = claim("a", "North pass AB-14. Weekend access previously required a badge.");

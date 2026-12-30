@@ -129,8 +129,10 @@ First use downloads quantized `Xenova/all-MiniLM-L6-v2` and embeds uncached clai
 Text stays local. Set `BRAIN_VECTOR_MODEL` to another compatible q8 feature extraction
 model, `BRAIN_MODEL_CACHE` for model files, or `BRAIN_VECTORS=off` for lexical-only
 operation. Model failures fall back to full text with a stderr warning. The disposable
-`vectors.db` in `BRAIN_HOME` caches embeddings by model and content. For 64 or more records,
-Brain uses an in-memory USearch HNSW index with exact cosine fallback. MCP reuses it
+`vectors.db` in `BRAIN_HOME` caches embeddings by model and content. For 64 or more chunks,
+Brain uses a USearch HNSW index with exact cosine fallback. Local full builds cache
+the graph in `vectors-*.usearch` with a `.sha256` sidecar. Both are disposable.
+Restarting still loads the model and checks the ordered vectors. MCP reuses the index
 until the indexed source changes. On schema v9, unrelated writes no longer require
 reading every claim or trace to check freshness. Cold indexing can take time.
 
@@ -138,7 +140,7 @@ Semantic coverage includes active claims and all captured history by default. Br
 uses the embedding model's tokenizer to index overlapping passages and returns each
 record once. Precompute
 embeddings with `bun run brain index-vectors` before serving a large archive. The HNSW
-graph is built in memory, so the whole index must fit in RAM. Set `BRAIN_TRACE_WINDOW=0`
+graph must fit in RAM. Set `BRAIN_TRACE_WINDOW=0`
 for claims only or a positive integer for the latest N traces. Full-text search still
 covers the archive.
 `BRAIN_RERANK=on` downloads a second local model (`Xenova/ms-marco-MiniLM-L-6-v2`)

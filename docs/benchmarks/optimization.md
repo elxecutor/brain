@@ -238,3 +238,31 @@ versus 27.56 ms in the previous run. The other fixtures retained 120/120,
 120/120 and 381/512 complete sets. This remains a tuning comparison.
 Shared vocabulary does not prove that two statements refer to the same
 event, and the lookup does not infer aliases or missing speaker names.
+
+## Turns replay
+
+Checked the `turns-MCP.zip` checksums and 208 scored stdio exchanges. Archived
+Recall@5 was 84.62% for Brain and 76.44% for GBrain. The local `1ea5373`
+replay differed by half a record of fractional recall (84.13%). Only Brain
+was replayed. Same four-core procedure, 226 records, 104 questions:
+
+| Metric | Local `1ea5373` | Revised |
+| --- | ---: | ---: |
+| Recall@1 | 49.52% | 54.33% |
+| Recall@5 | 84.13% | 94.71% |
+| Complete@5 | 83/104 | 97/104 |
+| Long source first / in five | 4/12, 4/12 | 4/12, 12/12 |
+| Cross-speaker complete | 6/12 | 12/12 |
+| Current queries with obsolete evidence | 12/12 | 0/12 |
+| Still-valid sibling in five | 12/12 | 12/12 |
+| Published conversation complete | 25/32 | 25/32 |
+| Warm median | 40.05 ms | 40.12 ms |
+
+With embeddings cached, first search took 2.41 s on the baseline, 2.40 s
+rebuilding a deliberately corrupted graph and 2.20 s reusing it. Verified
+the graph was replaced once and reused on restart. Single runs cannot
+establish a startup speedup. Model loading still dominates small workloads.
+Dialogue, Reef, the 240-record and 1,000-record replays retained 98/110,
+120/120, 120/120 and 381/512 complete sets. All five informed tuning.
+Repeated terms can link unrelated passages, and dated topic matching
+requires consistent headings. Unseen performance remains unverified.

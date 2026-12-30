@@ -6,7 +6,7 @@ import { resolveHits } from "./relations.js";
 import { contentTerms, ftsMatchExpression, termClause } from "./trace.js";
 import { rerank } from "./rerank.js";
 import { normalizeEntity } from "./entities.js";
-import { datedRevision, identifierPair, matchesSpeaker, promotePassages, replacementPair, supportingTurn } from "./query-evidence.js";
+import { datedRevision, identifierPair, matchesSpeaker, passageFallback, promotePassages, replacementPair, supportingTurn, topicRevision } from "./query-evidence.js";
 
 export { indexVectors } from "./vector-index.js";
 
@@ -120,7 +120,7 @@ function namedEvidence(db: BrainDb, query: string, terms: string[], names: Map<s
 // Only omit an explicitly named earlier document for a current-state query.
 // Require a unique matching label and shared subject; never change stored status.
 function currentEvidence(query: string, hits: MemoryHit[], limit: number) {
-  const replacement = replacementPair(query, hits);
+  const replacement = replacementPair(query, hits) ?? topicRevision(query, hits);
   if (replacement) {
     return [replacement.preferred, ...hits.filter(hit =>
       hit !== replacement.preferred && hit !== replacement.retired)];
@@ -311,13 +311,24 @@ export async function hybridSearch(db: BrainDb, query: string, options: SearchOp
       if (turn) turn.score += VECTOR_WEIGHT * FIRST_RANK_SCORE / ++speakerRank;
     }
     const hits = resolveHits(db, ranked, kind === "trace");
-    const extra = spoken.size > 0 && supportingTurn(db, query, hits, limit);
+    const linked = spoken.size && limit >= 2 && hits.length >= limit && hits[0].type === "engram"
+      ? identifierPair(db, [hits[0]], contentTerms(query), query) : undefined;
+    const partner = linked?.find(hit => !hits.slice(0, limit).some(other => other.id === hit.id));
+    const fallback = limit >= 3 && hits.length >= limit && !spoken.size
+      ? passageFallback(db, query, vectors) : undefined;
+    const support = partner ?? fallback;
+    const extra = support && !hits.slice(0, limit).some(hit => hit.id === support.id)
+      ? { ...support, score: hits[limit - 2].score }
+      : !linked && spoken.size > 0 && supportingTurn(db, query, hits, limit);
     if (extra) {
       const [valid] = resolveHits(db, [extra], false);
-      if (valid && valid.score > hits[limit - 1].score) {
+      if (valid && support && valid.id === support.id) {
+        valid.score = (hits[limit - 2].score + hits[limit - 1].score) / 2;
+      }
+      if (valid && valid.score >= hits[limit - 1].score) {
         const old = hits.findIndex(hit => hit.id === valid.id);
         if (old >= 0) hits.splice(old, 1);
-        hits.push(valid);
+        hits.splice(limit - 1, 0, valid);
         hits.sort((a, b) => b.score - a.score);
       }
     }
