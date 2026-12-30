@@ -6,7 +6,7 @@ import { resolveHits } from "./relations.js";
 import { contentTerms, ftsMatchExpression, termClause } from "./trace.js";
 import { rerank } from "./rerank.js";
 import { normalizeEntity } from "./entities.js";
-import { datedRevision, identifierPair } from "./query-evidence.js";
+import { datedRevision, identifierPair, matchesSpeaker, promotePassages, replacementPair } from "./query-evidence.js";
 
 export { indexVectors } from "./vector-index.js";
 
@@ -120,6 +120,11 @@ function namedEvidence(db: BrainDb, query: string, terms: string[], names: Map<s
 // Only omit an explicitly named earlier document for a current-state query.
 // Require a unique matching label and shared subject; never change stored status.
 function currentEvidence(query: string, hits: MemoryHit[], limit: number) {
+  const replacement = replacementPair(query, hits);
+  if (replacement) {
+    return [replacement.preferred, ...hits.filter(hit =>
+      hit !== replacement.preferred && hit !== replacement.retired)];
+  }
   const revision = datedRevision(query, hits);
   if (revision?.retired && hits.slice(0, limit).includes(revision.preferred)) {
     return hits.filter(hit => hit !== revision.retired);
@@ -289,7 +294,23 @@ export async function hybridSearch(db: BrainDb, query: string, options: SearchOp
   const vectors = await vectorCandidates(db, query, kind, depth, embed);
   const resolved = db.transaction(() => {
     const lists = textCandidates(db, query, kind, depth);
-    return resolveHits(db, fuseRanks(lists, vectors), kind === "trace");
+    const ranked = fuseRanks(lists, vectors);
+    promotePassages(query, vectors, ranked, FIRST_RANK_SCORE);
+    const spoken = new Map<string, MemoryHit>();
+    for (const hit of ranked) {
+      if (hit.type === "engram" && matchesSpeaker(query, hit.snippet)) {
+        hit.score *= 1.5;
+        spoken.set(hit.id, hit);
+      }
+    }
+    // Rank turns within the named speaker's results so references by
+    // other participants don't crowd out their own supporting statements.
+    let speakerRank = 0;
+    for (const vector of vectors) {
+      const turn = spoken.get(vector.id);
+      if (turn) turn.score += VECTOR_WEIGHT * FIRST_RANK_SCORE / ++speakerRank;
+    }
+    return resolveHits(db, ranked, kind === "trace");
   })();
   const ordered = embed ? resolved : await rerank(query, resolved);
   const feedback = options.feedback ?? (embed ? undefined : await loadFeedback().catch(() => undefined));

@@ -3,8 +3,43 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { openBrain } from "./db.js";
 import { hybridSearch } from "./hybrid.js";
 import { addEngram } from "./memory.js";
-import { datedRevision, identifierPair } from "./query-evidence.js";
+import { datedRevision, identifierPair, matchesSpeaker, promotePassages, replacementPair } from "./query-evidence.js";
 import { matchEngrams, type MemoryHit } from "./search.js";
+
+const claim = (id: string, snippet: string, score = 1): MemoryHit =>
+  ({ id, snippet, score, type: "engram", kind: "fact", at: 0 });
+
+test("a replacement requires a matching subject, attribute and unambiguous prior version", () => {
+  const old = claim("a", "North pass AB-14. Weekend access previously required a badge.");
+  const next = claim("b", "North AB-14. Weekend access replaced by a mobile ticket.");
+  const other = claim("c", "South pass AB-14. Weekend access required a badge.");
+  const hits = [next, other, old];
+  const query = "How do I get weekend access at North now?";
+  expect(replacementPair(query, hits)).toEqual({ preferred: next, retired: old });
+  expect(replacementPair("Before mobile tickets, how did North visitors enter?", hits))
+    .toEqual({ preferred: old });
+  expect(replacementPair("Compare original and new North weekend access", hits)).toBeUndefined();
+  expect(replacementPair("North parking discounts today", hits)).toBeUndefined();
+  expect(replacementPair(query, [next, other])).toBeUndefined();
+  expect(replacementPair(query, [next, { ...old, snippet: old.snippet.replace("14", "15") }])).toBeUndefined();
+  expect(replacementPair(query, [...hits, { ...old, id: "d" }])).toBeUndefined();
+});
+
+test("vector passage coverage requires nearby terms and preserves unrelated ranks", () => {
+  const leader = claim("a", "copper pipe inventory");
+  const near = claim("b", "Notes. ".repeat(120) + "copper pipe pressure test", 0.01);
+  const far = claim("c", "copper " + "notes ".repeat(120) + "pressure", 0.01);
+  promotePassages("copper pipe pressure", [near, far], [leader, near, far], 1);
+  expect(near.score).toBeGreaterThan(leader.score);
+  expect(far.score).toBe(0.01);
+});
+
+test("speaker matching distinguishes an attributed turn from a mention or mixed dialogue", () => {
+  const query = "Where did Nadia study?";
+  expect(matchesSpeaker(query, "09:30 Nadia: I studied in Rome.")).toBe(true);
+  expect(matchesSpeaker(query, "Omar: Nadia lives in Rome.")).toBe(false);
+  expect(matchesSpeaker(query, "Nadia: Hello. Omar: I studied in Rome.")).toBe(false);
+});
 
 test("effective dates distinguish past rules, later rules and unrelated policies", () => {
   const hit = (id: string, snippet: string): MemoryHit =>

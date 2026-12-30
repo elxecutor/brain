@@ -195,3 +195,31 @@ repeat similar structures. Date selection requires explicit effective and
 replacement years; code linking requires two distinct records with a shared
 identifier and complementary terms. Ambiguous cases fall back to ordinary
 ranking. Neither operation changes the underlying memories.
+
+## Dialogue replay
+
+Verified the `dialogue-MCP.zip` manifest and checked the 220 scored requests
+and returned IDs against the two archived stdio streams. Recomputed Recall@5
+was 81.82% for Brain and 85.45% for GBrain. Only Brain was rerun locally.
+
+Local default hybrid replay using the same procedure with `153.json`, one
+warmup and 110 scored queries (60 selected LoCoMo questions and 50 synthetic):
+
+| Metric | `4041505` | Revised |
+| --- | ---: | ---: |
+| Evidence Recall@1 | 56.82% | 70.45% |
+| Evidence Recall@5 | 81.82% | 89.09% |
+| Complete@5 | 86/110 | 95/110 |
+| Long passage first / in five | 0/10, 6/10 | 7/10, 10/10 |
+| Historical answer first | 7/10 | 10/10 |
+| Current answer first | 7/10 | 10/10 |
+| Obsolete evidence in five for current questions | 10/10 | 0/10 |
+| Unaffected rule in five | 10/10 | 10/10 |
+| Both conversational records in five | 5/15 | 6/15 |
+| Warm median | 26.17 ms | 27.56 ms |
+
+The 200-, 240- and 1,000-record replays returned 120/120, 120/120 and
+381/512 complete sets respectively. The ranking changes use local term
+coverage in vector passages, speaker attribution and explicit replacement
+language. All four fixtures informed tuning. This is a regression check;
+it cannot establish performance on unseen conversations or cold startup.
