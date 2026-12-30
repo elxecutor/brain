@@ -6,6 +6,7 @@ import { resolveHits } from "./relations.js";
 import { contentTerms, ftsMatchExpression, termClause } from "./trace.js";
 import { rerank } from "./rerank.js";
 import { normalizeEntity } from "./entities.js";
+import { datedRevision, identifierPair } from "./query-evidence.js";
 
 export { indexVectors } from "./vector-index.js";
 
@@ -57,12 +58,25 @@ function keywordMatches(db: BrainDb, query: string, kind: SearchKind, limit: num
 // A rare name may be the only literal link between a paraphrase and a
 // long source. Search a small, unambiguous neighborhood before truncation.
 function namedEvidence(db: BrainDb, query: string, terms: string[], names: Map<string, string>) {
-  const subjects = terms.filter(term => names.has(term) && !query.startsWith(names.get(term)!));
-  if (subjects.length !== 1) return;
-  const subject = subjects[0];
-  const local = matchEngrams(db, `"${names.get(subject)}"`, 17);
-  if (!local.length || local.length > 16) return;
+  // A sentence-initial word can be the subject. Bound expansion to rare names.
+  if (!names.size || names.size > 4) return;
+  const groups = terms.filter(term => names.has(term)).map(subject => {
+    const local = matchEngrams(db, `"${names.get(subject)}"`, 17);
+    // Prefer an interior proper name; the leading word may just start a sentence.
+    const cost = local.length + (query.startsWith(names.get(subject)!) ? 16 : 0);
+    return { subject, local, cost };
+  }).filter(group => group.local.length && group.local.length <= 16)
+    .sort((a, b) => a.cost - b.cost);
+  if (!groups.length || groups[0].cost === groups[1]?.cost) return;
+  const { subject, local } = groups[0];
   const others = terms.filter(term => term !== subject && term.length >= 3);
+  const revision = datedRevision(query, local);
+  if (revision) return [revision.preferred];
+  const pair = identifierPair(db, local, others);
+  if (pair) return pair;
+  // With multiple named participants, a passage about just one of them
+  // must not override the combined ranking without an explicit link.
+  if (terms.filter(term => names.has(term) && !query.startsWith(names.get(term)!)).length > 1) return;
   const coverage = (text: string) => {
     const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
     return others.filter(term => words.some(word => word.startsWith(term))).length;
@@ -106,6 +120,10 @@ function namedEvidence(db: BrainDb, query: string, terms: string[], names: Map<s
 // Only omit an explicitly named earlier document for a current-state query.
 // Require a unique matching label and shared subject; never change stored status.
 function currentEvidence(query: string, hits: MemoryHit[], limit: number) {
+  const revision = datedRevision(query, hits);
+  if (revision?.retired && hits.slice(0, limit).includes(revision.preferred)) {
+    return hits.filter(hit => hit !== revision.retired);
+  }
   if (!/\b(?:now|current|currently|latest)\b/i.test(query) ||
       /\b(?:history|historical|previous|original|before|old|earlier|compare|superseded|obsolete|changed)\b/i.test(query)) return hits;
   const terms = new Set(contentTerms(query));
@@ -167,9 +185,14 @@ function linkedClaims(db: BrainDb, clauses: string[]) {
 }
 
 function rankPartial(matches: MemoryHit[], terms: string[]) {
+  const signatures = new Map<MemoryHit, string>();
   for (const hit of matches) {
     const words = hit.snippet.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-    const coverage = terms.filter(term => words.some(word => word.startsWith(term))).length;
+    const matched = terms.filter(term => words.some(word => word.startsWith(term)));
+    const coverage = matched.length;
+    // Only treat short notes as interchangeable on lexical evidence. Longer
+    // conversations can mention the same terms in different speakers' turns.
+    if (coverage >= 2 && words.length <= 32 && hit.type === "engram") signatures.set(hit, matched.join(" "));
     hit.score *= 1 + coverage * COVERAGE_WEIGHT;
     // A textual correction is a ranking hint only. Preserve older evidence.
     if (terms.includes("current") && coverage >= terms.length - 1 &&
@@ -177,7 +200,17 @@ function rankPartial(matches: MemoryHit[], terms: string[]) {
       hit.score *= 2;
     }
   }
-  return matches.sort((a, b) => a.score - b.score);
+  matches.sort((a, b) => a.score - b.score);
+  // Let vector similarity break near-ties caused by document length alone.
+  const signature = signatures.get(matches[0]);
+  if (signature) {
+    const tied = matches.filter(hit => signatures.get(hit) === signature);
+    if (tied.length === 2 && tied[1].score <= tied[0].score * 0.85) {
+      tied[1].score = tied[0].score;
+      matches.sort((a, b) => a.score - b.score);
+    }
+  }
+  return matches;
 }
 
 function textCandidates(db: BrainDb, query: string, kind: SearchKind, depth: number): Candidate[][] {

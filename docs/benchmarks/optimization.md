@@ -166,3 +166,32 @@ repeats five question templates and its conversation controls still scored
 0/24 at rank one. The fallback requires a distinctive capitalized name, and
 current-state filtering requires an explicit reference to an earlier document.
 Neither rule establishes general reasoning or contradiction resolution.
+
+## Reef replay
+
+Verified the `reef-MCP.zip` manifest and matched all 240 scored queries and
+result lists against the two servers' archived stdio traffic. Recomputed
+Recall@5 was 60% for Brain and 75% for GBrain. GBrain was not rerun locally.
+
+Local Brain replay: same procedure as above, `200.json`, 200 records and
+120 questions. Sequential runs on CPUs 0–3 with populated vector caches:
+
+| Default hybrid | `d19ee5b` | Revised |
+| --- | ---: | ---: |
+| Evidence Recall@1 | 30.83% | 90.83% |
+| Complete@5 | 62/120 | 120/120 |
+| Historical rule first | 0/20 | 20/20 |
+| Current rule first | 0/20 | 20/20 |
+| Unrelated valid rule first | 20/20 | 20/20 |
+| Obsolete rule in five for current queries | 20/20 | 0/20 |
+| Long passage first | 0/20 | 20/20 |
+| Both linked records in five | 0/20 | 20/20 |
+| Conversation first | 7/20 | 19/20 |
+| Warm median | 33.90 ms | 35.31 ms |
+
+The earlier 240- and 1,000-record fixtures retained 120/120 and 380/512
+complete sets respectively. These are tuning results. The six categories
+repeat similar structures. Date selection requires explicit effective and
+replacement years; code linking requires two distinct records with a shared
+identifier and complementary terms. Ambiguous cases fall back to ordinary
+ranking. Neither operation changes the underlying memories.
