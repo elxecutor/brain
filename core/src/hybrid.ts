@@ -1,9 +1,9 @@
 import type { BrainDb } from "./db.js";
 import { loadFeedback, type Feedback } from "./retrieval-store.js";
 import { vectorCandidates, type Embed } from "./vector-index.js";
-import { searchMemory, type MemoryHit, type SearchKind } from "./search.js";
+import { matchEngrams, searchMemory, type MemoryHit, type SearchKind } from "./search.js";
 import { resolveHits } from "./relations.js";
-import { contentTerms, ftsMatchExpression } from "./trace.js";
+import { contentTerms, ftsMatchExpression, termClause } from "./trace.js";
 import { rerank } from "./rerank.js";
 import { normalizeEntity } from "./entities.js";
 
@@ -33,10 +33,60 @@ function keywordMatches(db: BrainDb, query: string, kind: SearchKind, limit: num
 
   const matches = searchMemory(db, query, { kind, limit, partial: true });
   const terms = contentTerms(query);
+  if (kind !== "trace" && terms.length >= 3 && terms.length <= 16) {
+    // BM25 length normalization can remove a long document before coverage
+    // scoring. Retrieve full content-term matches separately from the OR list.
+    // Keep proper names exact: prefix expansion can conflate distinct entities.
+    const names = new Map<string, string>();
+    for (const [name] of query.matchAll(/\b[A-Z][a-zA-Z]{2,}\b/g)) {
+      names.set(contentTerms(name)[0], name);
+    }
+    const clauses = terms.map(term => names.has(term) ? `"${names.get(term)}"` : termClause(term));
+    const complete = matchEngrams(db, clauses.join(" AND "), limit);
+    const priority = complete.length ? complete : linkedClaims(db, clauses);
+    if (priority) {
+      const ids = new Set(priority.map(hit => hit.id));
+      const rest = matches.filter(hit => !ids.has(hit.id));
+      return [...priority, ...rankPartial(rest, terms)].slice(0, limit);
+    }
+  }
+  return rankPartial(matches, terms);
+}
+
+// A query can describe a subject at the end and ask for an attribute at
+// the start. Follow one explicit "is <name>" only when a second claim
+// repeats the full name and matches at least two of the other terms.
+function linkedClaims(db: BrainDb, clauses: string[]) {
+  if (clauses.length < 5) return;
+  // Require a named subject and a unique bridge. Limit extra FTS probes.
+  const start = clauses.findIndex((term, i) => i >= 2 && /^"[A-Z]/.test(term));
+  if (start < 0 || clauses.length - start < 2) return;
+  const anchors = matchEngrams(db, clauses.slice(start).join(" AND "), 5);
+  if (anchors.length === 5) return;
+  const bridges = anchors.flatMap(anchor => {
+    const name = anchor.snippet.match(/\b(?:is|was|by)\s+(\p{Lu}[\p{L}\p{N}-]+(?:\s+\p{Lu}[\p{L}\p{N}-]+){1,3})\b/u)?.[1];
+    return name ? [{ anchor, name }] : [];
+  });
+  if (bridges.length === 1) {
+    const { anchor, name } = bridges[0];
+    const connector = /^"(?:reach|serv|connect|link|cover|support)"\*?$/i.test(clauses[start - 1]);
+    const attributes = clauses.slice(0, connector ? start - 1 : start);
+    if (attributes.length < 2) return;
+    const related = matchEngrams(db, `"${name}" AND ${attributes.join(" AND ")}`, 2);
+    if (related.length === 1 && related[0].id !== anchor.id) return [anchor, related[0]];
+  }
+}
+
+function rankPartial(matches: MemoryHit[], terms: string[]) {
   for (const hit of matches) {
     const words = hit.snippet.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
     const coverage = terms.filter(term => words.some(word => word.startsWith(term))).length;
     hit.score *= 1 + coverage * COVERAGE_WEIGHT;
+    // A textual correction is a ranking hint only. Preserve older evidence.
+    if (terms.includes("current") && coverage >= terms.length - 1 &&
+        /\bcorrection\b[^.!?]*[.!?].*\b(?:obsolete|superseded|replaced)\b/is.test(hit.snippet)) {
+      hit.score *= 2;
+    }
   }
   return matches.sort((a, b) => a.score - b.score);
 }

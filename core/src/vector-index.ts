@@ -19,12 +19,14 @@ const CHUNK_OVERSAMPLING = 4;
 const model = process.env.BRAIN_VECTOR_MODEL || "Xenova/all-MiniLM-L6-v2";
 const BATCH_SIZE = 8;
 const MAX_APPEND_PARTS = 16;
-const MAX_APPEND_CLAIMS = 32;
+const MAX_APPEND_PARENTS = 32;
 type Snapshot = {
   revision: string;
   settings: string;
   lookup: Promise<Lookup>;
-  claims?: { rows: Parent[]; parts: Promise<Lookup>[] };
+  rows: Parent[];
+  parts: Promise<Lookup>[];
+  pending: Parent[];
 };
 const snapshots = new WeakMap<BrainDb, Map<SearchKind, Snapshot>>();
 type Encoder = {
@@ -201,6 +203,27 @@ async function buildIndex(rows: Parent[], encoder: Encoder, ephemeral: boolean, 
   }
 }
 
+// Claims typically append while new traces sort first. Only reuse an index
+// when all previous parents still occur unchanged and in the same order.
+function additions(previous: Snapshot, rows: Parent[]) {
+  const delta = rows.length - previous.rows.length;
+  if (delta <= 0 || delta > MAX_APPEND_PARENTS ||
+      previous.pending.length + delta > MAX_APPEND_PARTS * MAX_APPEND_PARENTS) return;
+  const added: Parent[] = [];
+  let i = 0;
+  for (const row of rows) {
+    const old = previous.rows[i];
+    if (old && old.id === row.id && old.type === row.type) {
+      if (old.kind !== row.kind || old.at !== row.at || old.snippet !== row.snippet) return;
+      i++;
+    } else {
+      added.push(row);
+      if (added.length > delta) return;
+    }
+  }
+  return added;
+}
+
 async function getIndex(db: BrainDb, kind: SearchKind, embed?: Embed, rebuild = false): Promise<Lookup | undefined> {
   const count = Number(process.env.BRAIN_TRACE_WINDOW ?? -1);
   if (!Number.isSafeInteger(count) || count < -1) throw new Error("invalid BRAIN_TRACE_WINDOW");
@@ -223,19 +246,19 @@ async function getIndex(db: BrainDb, kind: SearchKind, embed?: Embed, rebuild = 
   }, true, false);
   // Keep the old lookup immutable for in-flight queries. Compact after a bounded
   // number of appends, or immediately if any old parent changed or disappeared.
-  const previous = cached?.settings === settings ? cached.claims : undefined;
-  const append = previous && previous.parts.length <= MAX_APPEND_PARTS &&
-    rows.length > previous.rows.length && rows.length - previous.rows.length <= MAX_APPEND_CLAIMS &&
-    previous.rows.every((old, i) => old.id === rows[i].id && old.kind === rows[i].kind &&
-      old.at === rows[i].at && old.snippet === rows[i].snippet);
-  const added = append ? rows.slice(previous.rows.length) : rows;
-  const part = (encoder ??= loadEncoder()).then(codec => buildIndex(added, codec, false, rebuild));
-  const parts = append ? [...previous.parts, part] : [part];
-  const lookup = append ? Promise.all(parts).then((searches): Lookup =>
+  const added = cached?.settings === settings ? additions(cached, rows) : undefined;
+  const pending = added && cached ? [...cached.pending, ...added] : [];
+  // Compact just the additions. The first part remains immutable until an
+  // edit, removal, settings change or the pending parent limit forces a rebuild.
+  const compact = added && cached && cached.parts.length > MAX_APPEND_PARTS;
+  const batch = compact ? pending : added ?? rows;
+  const part = (encoder ??= loadEncoder()).then(codec => buildIndex(batch, codec, false, rebuild));
+  const parts = added && cached ? [...(compact ? [cached.parts[0]] : cached.parts), part] : [part];
+  const lookup = added ? Promise.all(parts).then((searches): Lookup =>
     (target, depth, context) => searches.flatMap(search => search(target, depth, context))
       .sort((a, b) => b.score - a.score).slice(0, depth)) : part;
   if (transactional) return lookup;
-  indexes.set(kind, { revision, settings, lookup, claims: kind === "engram" ? { rows, parts } : undefined });
+  indexes.set(kind, { revision, settings, lookup, rows, parts, pending });
   snapshots.set(db, indexes);
   try {
     return await lookup;

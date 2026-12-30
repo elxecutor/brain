@@ -174,10 +174,13 @@ export function contentTerms(query: string): string[] {
   return [...new Set((content.length ? content : tokens).map(prefix))];
 }
 
+export function termClause(term: string): string {
+  return `"${term}"${/^[a-z]{3,}$/.test(term) ? "*" : ""}`;
+}
+
 export function ftsMatchExpression(query: string, partial = false): string {
   if (partial) {
-    return contentTerms(query).map(term => `"${term}"${/^[a-z]{3,}$/.test(term) ? "*" : ""}`)
-      .join(" OR ") || '""';
+    return contentTerms(query).map(termClause).join(" OR ") || '""';
   }
   const terms = query
     .split(/\s+/)

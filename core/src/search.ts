@@ -15,6 +15,10 @@ export interface MemoryHit {
 }
 
 export function searchEngrams(db: BrainDb, query: string, limit = 10, partial = false): MemoryHit[] {
+  return matchEngrams(db, ftsMatchExpression(query, partial), limit);
+}
+
+export function matchEngrams(db: BrainDb, expression: string, limit: number): MemoryHit[] {
   return db.query(
     `SELECT 'engram' AS type, e.id, e.kind, e.claim AS snippet, e.created_at AS at, bm25(engram_fts) AS score
        FROM engram_fts
@@ -22,7 +26,7 @@ export function searchEngrams(db: BrainDb, query: string, limit = 10, partial = 
       WHERE engram_fts MATCH ? AND e.status = 'active'
       ORDER BY rank, e.created_at DESC, e.rowid DESC
       LIMIT ?`,
-  ).all(ftsMatchExpression(query, partial), limit) as MemoryHit[];
+  ).all(expression, limit) as MemoryHit[];
 }
 
 export function searchMemory(

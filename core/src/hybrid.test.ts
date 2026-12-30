@@ -7,6 +7,32 @@ import { hybridSearch } from "./hybrid.js";
 import { addEngram, setEngramStatus } from "./memory.js";
 import { vectorCandidates, vectorRevision } from "./vector-index.js";
 
+test("partial search rescues long claims, follows unique names and preserves obsolete evidence", async () => {
+  const home = mkdtempSync("/tmp/opencode/brain-coverage-");
+  const db = openBrain(home);
+  try {
+    const search = (query: string) => hybridSearch(db, query, {
+      kind: "engram", limit: 3, embed: async () => new Float32Array([0, 0]),
+    });
+    const add = (claim: string) => addEngram(db, { claim }).id;
+    const long = add("Routine minutes. ".repeat(130) + "Birch turbine requires ceramic bearings.");
+    for (let i = 0; i < 15; i++) add(`BirchX turbine requires steel bearings ${i}.`);
+    expect((await search("What bearings does the Birch turbine require?"))[0]?.id).toBe(long);
+    const anchor = add("Birch station operator is Maple Transit.");
+    const contact = add("Maple Transit night hotline 555.");
+    expect((await search("Which night hotline serves the Birch station operator?"))
+      .slice(0, 2).map(hit => hit.id)).toEqual([anchor, contact]);
+    const previous = add("Birch station ticket office is upstairs.");
+    const update = add("Correction for Birch station. The ticket office is downstairs. Old directions are obsolete.");
+    const result = await search("Birch station current ticket office");
+    expect(result[0].id).toBe(update);
+    expect(result.map(hit => hit.id)).toContain(previous);
+  } finally {
+    db.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("vector revisions track only committed changes in the selected sources", () => {
   const home = mkdtempSync("/tmp/opencode/brain-revision-");
   const writer = openBrain(home);
@@ -84,18 +110,29 @@ test.skipIf(!process.env.BRAIN_MODEL_CACHE)("shared vector builds stay fresh acr
     const search = () => vectorCandidates(reader, "car wheels", "engram", 3);
     const results = await Promise.all([search(), search()]);
     for (const hits of results) expect(hits[0]?.id).toBe(car.id);
+    const combined = () => vectorCandidates(reader, "car wheels", "all", 8);
+    expect((await combined()).some(hit => hit.id === car.id)).toBe(true);
     writer.run("UPDATE schema_meta SET value=value");
     expect((await search())[0]?.id).toBe(car.id);
     const exact = addEngram(writer, { claim: "car wheels" });
+    expect((await combined()).some(hit => hit.id === exact.id)).toBe(true);
     expect((await search())[0]?.id).toBe(exact.id);
     setEngramStatus(writer, exact.id, "retracted");
     addEngram(writer, { claim: "The orchard has apple trees" });
     addEngram(writer, { claim: "The garden has yellow flowers" });
+    expect((await combined()).some(hit => hit.id === exact.id)).toBe(false);
     expect((await search())[0]?.id).toBe(car.id);
     setEngramStatus(writer, car.id, "retracted");
     expect((await search()).some(hit => hit.id === car.id)).toBe(false);
     const next = addEngram(writer, { claim: "The automobile requires replacement tires" });
     expect((await search())[0]?.id).toBe(next.id);
+    expect((await combined()).some(hit => hit.id === next.id)).toBe(true);
+    for (let i = 0; i < 17; i++) {
+      addEngram(writer, { claim: `Green garden plot ${i}` });
+      expect((await combined()).some(hit => hit.id === next.id)).toBe(true);
+    }
+    const garden = await vectorCandidates(reader, "Green garden plot 0", "all", 8);
+    expect(garden.some(hit => hit.snippet.trim() === "Green garden plot 0")).toBe(true);
   } finally {
     reader.close();
     writer.close();

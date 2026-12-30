@@ -99,3 +99,42 @@ The prefix check remains linear; the optimization trades extra search work
 for cheaper inserts. The synthetic set was used to tune ranking. A separate
 LoCoMo run of the tie change retained 769 complete, 966 any and 583 first
 out of 1,533, with five changed rank lists versus the saved batch-eight run.
+
+## Larger stdio audit and Brain replay
+
+`python3 scripts/audit-stdio.py /path/to/stdio-evidence.zip` verifies the
+240 checksums and compares 13,824 scored request/reply pairs against the
+question fixtures and recorded ranks. Archive SHA-256:
+`b41bed26495b8c1fadc8cf98a6ff9c8a0382d8c6ce0e2fb0add8c44fcf8230e8`.
+The reported recall and complete-set rates agreed. Archived default hybrid
+recall was 67.73% for Brain and 65.21% for GBrain. This checks internal
+consistency; GBrain was not independently rerun.
+
+Local comparison: Bun 1.5.0, CPUs 0–3, same quantized MiniLM checksums,
+one shared fixture database initialized with `addEngram` in `1000.json`
+order. One warmup followed by all 512 questions via stdio `memory_search`,
+default scope, limit 5, reranking off. Map returned engram IDs to fixture
+keys. Recall is mean fraction of gold records retrieved per question.
+
+| Hybrid metric | Local `bf0fffd` | Revised |
+| --- | ---: | ---: |
+| Recall@5 | 68.22% | 77.98% |
+| Complete@5 | 326/512 | 378/512 |
+| Long passage first | 0/26 | 26/26 |
+| Both linked records in five | 0/26 | 26/26 |
+| Current correction first | 0/26 | 26/26 |
+| Obsolete evidence in five | 26/26 | 26/26 |
+| Complete conversation evidence | 222/356 | 222/356 |
+| Warm median | 34.67 ms | 36.43 ms |
+
+The synthetic templates informed the heuristics. These gains need independent
+validation on other phrasing. Name matching requires a unique explicit bridge;
+textual corrections change order only. Local results differ from the archive,
+so compare within the local pair. No cold-start improvement was measured.
+
+On separate copies of the warm database, searching the same query immediately
+after each of 20 single claim inserts yielded median 1,080 ms versus 82 ms;
+insert 17 took 1,017 ms versus 88 ms. Default search now reuses the base index
+when both claims and traces grow, compacting only the additions. The parent
+check remains linear, and removals, edits or more than 512 accumulated new
+parents still require a rebuild.
