@@ -70,11 +70,57 @@ export function promotePassages(query: string, vectors: MemoryHit[], ranked: Mem
 
 // Prefer evidence in the requested speaker's own turn over a mention by
 // someone else. Multi-speaker records don't establish who said which words.
-export function matchesSpeaker(query: string, text: string) {
-  if (text.length > 2048 || !text.includes(":")) return false;
+function speaker(text: string) {
+  if (text.length > 2048 || !text.includes(":")) return;
   const speakers = [...text.matchAll(/\b([A-Z][a-z]{2,}):\s/g)];
-  if (speakers.length !== 1) return false;
-  return new RegExp(`\\b${speakers[0][1]}\\b`).test(query);
+  if (speakers.length === 1) return speakers[0][1];
+}
+
+export function matchesSpeaker(query: string, text: string) {
+  const name = speaker(text);
+  return !!name && new RegExp(`\\b${name}\\b`).test(query);
+}
+
+// Expand a speaker's strongest result with one other turn sharing distinctive
+// language. Exclude the timestamp, speaker tag and the query itself: those
+// alone would link almost every turn in a conversation.
+export function supportingTurn(db: BrainDb, query: string, hits: MemoryHit[], limit: number) {
+  if (limit < 3 || hits.length < limit) return;
+  const anchor = hits[0];
+  const name = speaker(anchor.snippet);
+  if (anchor.type !== "engram" || !name || !matchesSpeaker(query, anchor.snippet)) return;
+  // Do not replace a near-tied result or the endpoints of a duration query.
+  if (hits[limit - 1].score >= anchor.score * 0.5 || /\bhow long\b/i.test(query)) return;
+  const turns = matchEngrams(db, `"${name}"`, 40).filter(hit => speaker(hit.snippet) === name);
+  if (turns.length < 3) return;
+  const excluded = new Set(contentTerms(query));
+  const tokens = (text: string) => contentTerms(text.split(`${name}:`)[1] ?? "")
+    .filter(term => term.length >= 4 && !excluded.has(term));
+  const seeds = new Set(tokens(anchor.snippet));
+  if (seeds.size < 2) return;
+  const counts = new Map<string, number>();
+  const candidates = turns.map(hit => {
+    const terms = tokens(hit.snippet);
+    const shared = terms.filter(term => seeds.has(term));
+    for (const term of shared) counts.set(term, (counts.get(term) ?? 0) + 1);
+    return { hit, shared, length: terms.length };
+  });
+  let best: MemoryHit | undefined;
+  let high = 0, runnerUp = 0;
+  for (const { hit, shared, length } of candidates) {
+    if (hit.id === anchor.id || shared.length < 2) continue;
+    const score = shared.reduce((sum, term) => sum + Math.log(turns.length / counts.get(term)!), 0) /
+      Math.sqrt(length);
+    if (score > high) {
+      runnerUp = high;
+      high = score;
+      best = hit;
+    } else runnerUp = Math.max(runnerUp, score);
+  }
+  if (!best || high < 0.5 || high === runnerUp) return;
+  const { id } = best;
+  if (hits.slice(0, limit).some(hit => hit.id === id)) return;
+  return { ...best, score: hits[limit - 2].score };
 }
 
 // Follow an exact shared code only when it joins two distinct pieces of

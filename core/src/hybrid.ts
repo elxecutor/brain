@@ -6,7 +6,7 @@ import { resolveHits } from "./relations.js";
 import { contentTerms, ftsMatchExpression, termClause } from "./trace.js";
 import { rerank } from "./rerank.js";
 import { normalizeEntity } from "./entities.js";
-import { datedRevision, identifierPair, matchesSpeaker, promotePassages, replacementPair } from "./query-evidence.js";
+import { datedRevision, identifierPair, matchesSpeaker, promotePassages, replacementPair, supportingTurn } from "./query-evidence.js";
 
 export { indexVectors } from "./vector-index.js";
 
@@ -310,7 +310,18 @@ export async function hybridSearch(db: BrainDb, query: string, options: SearchOp
       const turn = spoken.get(vector.id);
       if (turn) turn.score += VECTOR_WEIGHT * FIRST_RANK_SCORE / ++speakerRank;
     }
-    return resolveHits(db, ranked, kind === "trace");
+    const hits = resolveHits(db, ranked, kind === "trace");
+    const extra = spoken.size > 0 && supportingTurn(db, query, hits, limit);
+    if (extra) {
+      const [valid] = resolveHits(db, [extra], false);
+      if (valid && valid.score > hits[limit - 1].score) {
+        const old = hits.findIndex(hit => hit.id === valid.id);
+        if (old >= 0) hits.splice(old, 1);
+        hits.push(valid);
+        hits.sort((a, b) => b.score - a.score);
+      }
+    }
+    return hits;
   })();
   const ordered = embed ? resolved : await rerank(query, resolved);
   const feedback = options.feedback ?? (embed ? undefined : await loadFeedback().catch(() => undefined));

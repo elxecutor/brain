@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { openBrain } from "./db.js";
 import { hybridSearch } from "./hybrid.js";
 import { addEngram } from "./memory.js";
-import { datedRevision, identifierPair, matchesSpeaker, promotePassages, replacementPair } from "./query-evidence.js";
+import { datedRevision, identifierPair, matchesSpeaker, promotePassages, replacementPair, supportingTurn } from "./query-evidence.js";
 import { matchEngrams, type MemoryHit } from "./search.js";
 
 const claim = (id: string, snippet: string, score = 1): MemoryHit =>
@@ -39,6 +39,28 @@ test("speaker matching distinguishes an attributed turn from a mention or mixed 
   expect(matchesSpeaker(query, "09:30 Nadia: I studied in Rome.")).toBe(true);
   expect(matchesSpeaker(query, "Omar: Nadia lives in Rome.")).toBe(false);
   expect(matchesSpeaker(query, "Nadia: Hello. Omar: I studied in Rome.")).toBe(false);
+});
+
+test("a second turn must share topic evidence beyond the speaker and question", () => {
+  const home = mkdtempSync("/tmp/opencode/brain-turn-");
+  const db = openBrain(home);
+  try {
+    const text = "Nadia: My internship was at the coastal radar laboratory.";
+    const first = addEngram(db, { claim: text });
+    const support = addEngram(db, { claim: "Nadia: The coastal radar laboratory was in Naples." });
+    addEngram(db, { claim: "Nadia: My internship ended in May." });
+    addEngram(db, { claim: "Omar: I visited Nadia at the coastal radar laboratory in Oslo." });
+    const query = "Where did Nadia do her internship?";
+    const hits = [claim(first.id, text), claim("b", "other", 0.5), claim("c", "other", 0.1)];
+    expect(supportingTurn(db, query, hits, 3)?.id).toBe(support.id);
+    expect(supportingTurn(db, "How long was Nadia's internship?", hits, 3)).toBeUndefined();
+    expect(supportingTurn(db, query, [hits[0], hits[1], claim("d", "other", 0.5)], 3)).toBeUndefined();
+    addEngram(db, { claim: "Nadia: The coastal radar laboratory was in Venice." });
+    expect(supportingTurn(db, query, hits, 3)).toBeUndefined();
+  } finally {
+    db.close();
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("effective dates distinguish past rules, later rules and unrelated policies", () => {

@@ -223,3 +223,18 @@ The 200-, 240- and 1,000-record replays returned 120/120, 120/120 and
 coverage in vector passages, speaker attribution and explicit replacement
 language. All four fixtures informed tuning. This is a regression check;
 it cannot establish performance on unseen conversations or cold startup.
+
+### Supporting conversation turns
+
+The follow-up uses the same four fixtures and local stdio procedure. When
+the first hit is a named speaker's own turn, Brain can add one more turn
+from that speaker using shared terms outside the question. The lookup
+considers at most 40 claims and skips ambiguous ties and duration queries.
+
+Against `48cf4b5`, complete two-hop evidence rose from 6/15 to 9/15.
+Dialogue Recall@5 rose from 89.09% to 90.45%, with 98/110 complete sets
+versus 95/110 and unchanged Recall@1 (70.45%). Warm median was 28.14 ms
+versus 27.56 ms in the previous run. The other fixtures retained 120/120,
+120/120 and 381/512 complete sets. This remains a tuning comparison.
+Shared vocabulary does not prove that two statements refer to the same
+event, and the lookup does not infer aliases or missing speaker names.
